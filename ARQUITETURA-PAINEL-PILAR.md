@@ -294,8 +294,8 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
     `proc.proposta` (compat total). O `.docx` leva só os itens/grupos/valores do cliente
     e o nome do arquivo usa o cliente selecionado (`… - BARRIGA.docx`). No modo multi, o
     **câmbio do sinal** herda da 1ª parcela DO cliente selecionado (fallback: 1ª parcela
-    "todos" → fiscal/DI). **Fase 3 (pendente):** Pedido de Embarque por cliente (hoje o PE
-    lê `recs[0]/recs[1]` do processo inteiro — ver limitação abaixo).
+    "todos" → fiscal/DI). O Pedido de Embarque segue o mesmo molde (ver *PE por cliente*
+    abaixo).
   - **Recebimentos do Cliente por cliente [Fase 2]** (Seção 6 do Novo/Editar Processo):
     cada parcela de `recebimentos_cliente` tem `cliente?` opcional (vazio/ausente = processo
     inteiro; nada é migrado). Coluna **"Cliente"** (select: clientes de `proc.itens` +
@@ -308,9 +308,27 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
     Caixa `fcConsolidadoEventos`, Relatório Geral `parcRows`) exibem "— <cliente>" na
     descrição quando presente (sem mudança de cálculo). **Cliente único → coluna some,
     comportamento e valores idênticos.**
-    - **Limitação conhecida (Fase 3):** o **Pedido de Embarque** ainda NÃO é por cliente —
-      `peSelecionar` lê `recs[0]`/`recs[1]` do processo inteiro, ignorando `cliente` da
-      parcela. Segregar o PE por cliente é a Fase 3.
+  - **Pedido de Embarque por cliente (multi-cliente) [Fase 3]** — espelha a Proposta, só
+    filtro + UI (nada é gravado; dados e cálculo inalterados). `peSelecionar` usa
+    `_propClientesDistintos`: **0/1 → sem seletor, `_peClienteSel = null`, HTML idêntico ao
+    anterior (diff zero validado em jsdom)**; **2+ →** card **"Cliente"** (`pe-cliente-sel`),
+    default o 1º cliente; `peSelecionarCliente` troca e refaz os campos
+    (`_pePreencherCampos`: câmbios/datas/condição) e o preview.
+    - **Parcelas (`_peRecs()`)** — única fonte de `peCondPgto`, `_pePreencherCampos`,
+      `peCompute` e `peDuasParcelas`: cliente único → `recebimentos_cliente` inteiro;
+      multi → parcelas com `.cliente` = selecionado (o % já é sobre a NF do cliente —
+      Fase 2); sem parcelas próprias → parcelas "todos" (cliente vazio; % aplicado ao
+      subtotal do cliente); sem nenhuma → `[]` (câmbio fiscal/DI, layout "pagamento total").
+      Sinal/saldo continuam `recs[0]`/`recs[1]` — agora desse subconjunto.
+    - **Itens:** `peCompute` filtra `it.cliente` do selecionado (itens sem cliente não
+      entram em nenhum PE no modo multi); cada linha carrega `idx` = posição em
+      `proc.itens`. **`_peQtd` é indexada por `proc.itens`** (preenchida 1× por processo)
+      → `peSetQtd(r.idx)`; qtds editadas sobrevivem à troca de cliente. PV via
+      `pvUnitCalcMap` do processo inteiro (rateio inalterado).
+    - **Documento/PDF:** `CLIENTE:` mostra o cliente selecionado; título do preview
+      "— cliente". `pePrint` no modo multi troca `document.title` para
+      `Pedido de Embarque - <nº> - <cliente>` (nome do PDF no navegador) e restaura no
+      `afterprint`; cliente único não mexe no título.
   - **Pagamento do saldo — à vista x a prazo** (seção *Sinal*): select
     `prop-pgmodalidade`; a prazo mostra Nº de parcelas (**≥1**), periodicidade
     (mensal/quinzenal) e **Dias para 1ª parcela (após faturamento)** (`prop-pgdias1a`,

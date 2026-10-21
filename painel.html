@@ -5450,10 +5450,11 @@ async function gerarProposta() {
 
 // ── Pedido de Embarque ──────────────────────────────────────────────────────
 let _peProcesso = null;
-let _peQtd = [];   // qtd embarcada por item (estado em memória)
+let _peQtd = [];   // qtd embarcada por item (estado em memória), indexada por proc.itens
+let _peClienteSel = null;  // cliente selecionado no modo multi-cliente (null = cliente único)
 
 function renderPedidoEmbarque() {
-  _peProcesso = null; _peQtd = [];
+  _peProcesso = null; _peQtd = []; _peClienteSel = null;
   const todos = JSON.parse(localStorage.getItem('pilar_processos') || '[]').filter(p => (p.status || 'ativo') === 'ativo').reverse();
   const opts = todos.length === 0
     ? '<option value="">— nenhum processo salvo —</option>'
@@ -5473,6 +5474,17 @@ function renderPedidoEmbarque() {
           <div class="field" style="margin-bottom:0">
             <label>Processo</label>
             <select id="pe-select" onchange="peSelecionar(this.value)">${opts}</select>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="pe-cliente-card" style="display:none">
+        <div class="card-hd tq">Cliente</div>
+        <div class="card-bd">
+          <div class="field" style="margin-bottom:0">
+            <label>Cliente do pedido de embarque</label>
+            <select id="pe-cliente-sel" onchange="peSelecionarCliente(this.value)"></select>
+            <span class="note">Este processo tem itens de mais de um cliente. Cada cliente recebe seu próprio Pedido de Embarque (itens e parcelas dele).</span>
           </div>
         </div>
       </div>
@@ -5508,8 +5520,19 @@ function renderPedidoEmbarque() {
     </div>`;
 }
 
+// Parcelas de Recebimentos do Cliente que valem para o PE. Cliente único →
+// todas (comportamento atual). Multi-cliente → as parcelas DO cliente
+// selecionado (o % delas já é sobre a NF do cliente — Fase 2); sem parcelas
+// próprias → fallback nas parcelas "todos" (cliente vazio); sem nenhuma → [].
+function _peRecs() {
+  const recs = _peProcesso?.recebimentos_cliente || [];
+  if (!_peClienteSel) return recs;
+  const doCliente = recs.filter(r => (r.cliente || '').trim() === _peClienteSel);
+  return doCliente.length ? doCliente : recs.filter(r => !(r.cliente || '').trim());
+}
+
 function peCondPgto(proc) {
-  const recs = proc.recebimentos_cliente || [];
+  const recs = _peRecs();
   if (!recs.length) return '';
   if (recs.length === 1) return '100% À VISTA';
   const pct0 = (recs[0] && recs[0].percentual != null) ? recs[0].percentual : 0;
@@ -5525,15 +5548,50 @@ function peFmtData(v) {
 
 function peSelecionar(id) {
   const controls = document.getElementById('pe-controls');
+  const cardCli = document.getElementById('pe-cliente-card');
   document.getElementById('pe-preview').innerHTML = '';
+  _peClienteSel = null; if (cardCli) cardCli.style.display = 'none';
   if (!id) { _peProcesso = null; _peQtd = []; controls.style.display = 'none'; return; }
   const todos = JSON.parse(localStorage.getItem('pilar_processos') || '[]');
   _peProcesso = todos.find(p => p.id == id) || null;
   if (!_peProcesso) { controls.style.display = 'none'; return; }
 
+  // Processo com itens de 2+ clientes → seletor de cliente (mesmo padrão da
+  // Proposta). 0 ou 1 cliente → comportamento atual (sem seletor).
+  const clientes = _propClientesDistintos(_peProcesso);
+  if (clientes.length >= 2) {
+    _peClienteSel = clientes[0];
+    if (cardCli) {
+      cardCli.style.display = 'block';
+      const sel = document.getElementById('pe-cliente-sel');
+      sel.innerHTML = clientes.map(c => `<option value="${_cmdEsc(c)}">${_cmdEsc(c)}</option>`).join('');
+      sel.value = _peClienteSel;
+    }
+  }
+
+  // Qtd Embarcada pré-preenchida com a qtd original do processo. Indexada por
+  // proc.itens (todos os clientes) → edições sobrevivem à troca de cliente.
+  _peQtd = (_peProcesso.itens || []).map(it => parseFloat(it.quantidade) || 0);
+
+  _pePreencherCampos();
+  controls.style.display = 'block';
+  peRenderPreview();
+}
+
+// Troca o cliente no modo multi-cliente: refaz câmbios/datas/condição a partir
+// das parcelas daquele cliente (qtds editadas são preservadas).
+function peSelecionarCliente(cliente) {
+  if (!_peProcesso) return;
+  _peClienteSel = (cliente || '').trim() || null;
+  _pePreencherCampos();
+  peRenderPreview();
+}
+
+// Câmbios, datas e condição de pagamento do PE a partir de _peRecs().
+function _pePreencherCampos() {
   const proc = _peProcesso;
   const g = proc.dados_gerais || {};
-  const recs = proc.recebimentos_cliente || [];
+  const recs = _peRecs();
   const sinalRec = recs[0] || null;   // 1ª parcela do cliente
   const saldoRec = recs[1] || null;   // 2ª parcela do cliente (se houver)
   const camFiscal = proc.cambios?.fiscal?.taxa || proc.cambios?.di?.taxa || 0;
@@ -5547,22 +5605,19 @@ function peSelecionar(id) {
   // Data do saldo: 2ª parcela; com uma só parcela, usa a data da primeira
   document.getElementById('pe-data-pagamento').value = isoData(saldoRec?.data_prevista || sinalRec?.data_prevista || g.prev_embarque);
   document.getElementById('pe-cond-pgto').value      = peCondPgto(proc);
-
-  // Qtd Embarcada pré-preenchida com a qtd original do processo
-  _peQtd = (proc.itens || []).map(it => parseFloat(it.quantidade) || 0);
-
-  controls.style.display = 'block';
-  peRenderPreview();
 }
 
 function peCompute() {
   const proc = _peProcesso || {};
-  const itens = proc.itens || [];
+  // Multi-cliente: só os itens do cliente selecionado; idx = posição em
+  // proc.itens (chave de _peQtd). PV via rateio do processo inteiro.
+  const itens = (proc.itens || []).map((it, idx) => ({ it, idx }))
+    .filter(x => !_peClienteSel || (x.it.cliente || '').trim() === _peClienteSel);
   const cambioSinal = parseFloat(val('pe-cambio-sinal')) || 0;
   const cambioSaldo = parseFloat(val('pe-cambio-saldo')) || 0;
 
   // Percentuais das parcelas do cliente (fração 0–1) — 1ª e 2ª parcela
-  const recs = proc.recebimentos_cliente || [];
+  const recs = _peRecs();
   const sinalRec = recs[0] || null;
   const saldoRec = recs[1] || null;
   const temParcelas = recs.length > 0;
@@ -5576,13 +5631,13 @@ function peCompute() {
     : cambioSaldo;
 
   const mapaPv = pvUnitCalcMap(proc);
-  const rows = itens.map((it, i) => {
-    const qtd = _peQtd[i] || 0;
+  const rows = itens.map(({ it, idx }) => {
+    const qtd = _peQtd[idx] || 0;
     const pvUsd = pvUnitUSD(it, mapaPv);
     const totUsd = qtd * pvUsd;
     const precoBrl = pvUsd * cambioMedio;
     const totBrl = qtd * precoBrl;
-    return { it, qtd, pvUsd, totUsd, precoBrl, totBrl };
+    return { it, idx, qtd, pvUsd, totUsd, precoBrl, totBrl };
   });
   const totQtd = rows.reduce((s, r) => s + r.qtd, 0);
   const totUsd = rows.reduce((s, r) => s + r.totUsd, 0);
@@ -5604,7 +5659,7 @@ function peDocHTML(forPrint) {
   const proc = _peProcesso;
   const g = proc.dados_gerais || {};
   const d = peCompute();
-  const cliente   = g.cliente || g.fornecedor || '—';
+  const cliente   = _peClienteSel || g.cliente || g.fornecedor || '—';
   const dataPag   = peFmtData(val('pe-data-pagamento'));
 
   const pctSinal = (d.pctSinal || 0) * 100;
@@ -5613,7 +5668,7 @@ function peDocHTML(forPrint) {
   const linhas = d.rows.map((r, i) => {
     const qtdCell = forPrint
       ? fmtN(r.qtd, 0)
-      : `<input class="pe-qtd" type="number" min="0" step="any" value="${r.qtd}" oninput="peSetQtd(${i}, this.value)">`;
+      : `<input class="pe-qtd" type="number" min="0" step="any" value="${r.qtd}" oninput="peSetQtd(${r.idx}, this.value)">`;
     return `<tr>
       <td>
         ${r.it.codigo ? `<div class="pe-item-codigo">${esc(r.it.codigo)}</div>` : ''}
@@ -5731,14 +5786,14 @@ function peRenderPreview() {
   if (!_peProcesso) return;
   document.getElementById('pe-preview').innerHTML = `
     <div class="card" style="padding:0;overflow:hidden">
-      <div class="card-hd">Pré-visualização — ${_peProcesso.numero}</div>
+      <div class="card-hd">Pré-visualização — ${_peProcesso.numero}${_peClienteSel ? ' — ' + esc(_peClienteSel) : ''}</div>
       <div style="background:#fff;overflow-x:auto">${peDocHTML(false)}</div>
     </div>`;
 }
 
 // true quando o processo tem sinal + saldo (2 parcelas); senão é 100% à vista
 function peDuasParcelas() {
-  return (_peProcesso?.recebimentos_cliente || []).length >= 2;
+  return _peRecs().length >= 2;
 }
 
 function peSetQtd(i, v) {
@@ -5776,6 +5831,13 @@ function peRefreshNumbers() {
 function pePrint() {
   if (!_peProcesso) { toast('Selecione um processo.'); return; }
   document.getElementById('or-print-area').innerHTML = peDocHTML(true);
+  // Multi-cliente: nome do PDF com o cliente (o navegador usa document.title);
+  // restaura o título ao fechar o diálogo. Cliente único: inalterado.
+  if (_peClienteSel) {
+    const tituloOrig = document.title;
+    document.title = `Pedido de Embarque - ${_peProcesso.numero || ''} - ${_peClienteSel}`;
+    window.addEventListener('afterprint', () => { document.title = tituloOrig; }, { once: true });
+  }
   window.print();
   toast('✓ Diálogo de impressão aberto');
 }
