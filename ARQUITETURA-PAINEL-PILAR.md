@@ -212,7 +212,7 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
   - **Tabela de itens do Pedido de Embarque** (`peDocHTML`/`peLinhasHTML`, 7 colunas):
     `Descrição | Qtd Embarcada | Un | Preço Unit USD | Preço Unit R$ | Total USD | Total R$`.
     **Preço Unit R$** = `r.precoBrl` (já calculado em `peCompute`: `pvUsd × cambioMedio`,
-    o câmbio médio ponderado sinal/saldo), exibido com **4 casas** — mesma precisão do
+    o câmbio médio ponderado por todas as parcelas do cliente), exibido com **4 casas** — mesma precisão do
     Preço Unit USD. É só renderização: o motor (`peCompute`) não mudou. No `tfoot`,
     Un / Preço Unit USD / Preço Unit R$ ficam vazias (não somam); só Qtd, Total USD e
     Total R$ totalizam. `peRefreshNumbers` não toca nessa célula — `precoBrl` não
@@ -329,6 +329,33 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
       "— cliente". `pePrint` no modo multi troca `document.title` para
       `Pedido de Embarque - <nº> - <cliente>` (nome do PDF no navegador) e restaura no
       `afterprint`; cliente único não mexe no título.
+  - **Pedido de Embarque a prazo (N parcelas)** — só leitura/render + cálculo de exibição
+    (nada é gravado; fonte única = `_peRecs()`, i.e. `recebimentos_cliente` do cliente;
+    `proposta.pagamento` NÃO é consultado). Gate `peNParcelas()` = `_peRecs().length >= 3`.
+    **1 parcela (à vista) e 2 (sinal/saldo) seguem o caminho original intacto** — controles,
+    HTML, ids e fórmula idênticos (diff zero validado em jsdom; inclusive 2 parcelas ambas
+    após faturamento continuam rotuladas SINAL/SALDO — limitação conhecida, aceita).
+    - **Estado:** `_pePar[]` (câmbio/data editáveis por parcela, em memória, como `_peQtd`),
+      montado por `_peMontarPar()` dentro de `_pePreencherCampos`: câmbio da parcela →
+      da anterior → fiscal/DI; data = `data_prevista`. Controles: `_peRenderCtrlPar()` esconde
+      `pe-ctrl-2p` (câmbio/data sinal, câmbio saldo) e `pe-ctrl-datapag` e mostra
+      `pe-ctrl-np` (uma linha por parcela → `peSetPar(k, campo, v)`; mudar data refaz
+      `peCondPgto`, pois muda a classificação).
+    - **`_peParcelas()`:** `{descricao, pct, cambio, data, antecipado}`; % ausente → divide o
+      restante entre as sem %. **Antecipada = `data < prev_embarque`** (mesma regra de
+      `mcModalidadeDasParcelas`); sem data → após faturamento. **Todas entram, inclusive
+      `recebido`** (o PE é a estrutura acordada, não extrato).
+    - **`peCompute`:** devolve `parcelas[]` (`usd = totUsd·pct`, `brl = usd·câmbio`);
+      `cambioMedio = Σ(pct·100·câmbio)/100` sobre **todas** as parcelas (→ Σ R$ das
+      parcelas = Total R$ dos itens); `sinal*` = soma das antecipadas; `saldoPagar*` = soma
+      das após faturamento.
+    - **Documento (`_peFinN`):** cabeçalho `CÂMBIO MÉDIO`; `pe-fin` com uma linha por parcela
+      (`SINAL` / `ANTECIPADO k/A` para antecipadas, `PARCELA k/M` para as demais, com % e
+      data; ids `pe-par-usd-k`/`pe-par-brl-k`) + `SALDO A PAGAR` (ou `TOTAL A PAGAR` se
+      nenhuma é antecipada — nunca diz "SINAL" nesse caso); texto "…em M parcelas, conforme
+      vencimentos acima, … com 1º vencimento em: <data>"; Prev. Pagamento = 1ª parcela após
+      faturamento. `peCondPgto`: "20% ANTECIPADO + 80% EM 4X APÓS FATURAMENTO" /
+      "100% EM 3X APÓS FATURAMENTO". `peRefreshNumbers` atualiza os ids indexados.
   - **Pagamento do saldo — à vista x a prazo** (seção *Sinal*): select
     `prop-pgmodalidade`; a prazo mostra Nº de parcelas (**≥1**), periodicidade
     (mensal/quinzenal) e **Dias para 1ª parcela (após faturamento)** (`prop-pgdias1a`,

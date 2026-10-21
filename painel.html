@@ -5452,9 +5452,10 @@ async function gerarProposta() {
 let _peProcesso = null;
 let _peQtd = [];   // qtd embarcada por item (estado em memória), indexada por proc.itens
 let _peClienteSel = null;  // cliente selecionado no modo multi-cliente (null = cliente único)
+let _pePar = [];   // caminho N (3+ parcelas): câmbio/data editáveis por parcela (estado em memória)
 
 function renderPedidoEmbarque() {
-  _peProcesso = null; _peQtd = []; _peClienteSel = null;
+  _peProcesso = null; _peQtd = []; _peClienteSel = null; _pePar = [];
   const todos = JSON.parse(localStorage.getItem('pilar_processos') || '[]').filter(p => (p.status || 'ativo') === 'ativo').reverse();
   const opts = todos.length === 0
     ? '<option value="">— nenhum processo salvo —</option>'
@@ -5493,7 +5494,7 @@ function renderPedidoEmbarque() {
         <div class="card">
           <div class="card-hd">Dados do Embarque (editáveis antes de imprimir)</div>
           <div class="card-bd">
-            <div class="g3">
+            <div class="g3" id="pe-ctrl-2p">
               <div class="field"><label>Câmbio Sinal (R$)</label>
                 <input type="number" id="pe-cambio-sinal" step="0.0001" min="0" placeholder="0,0000" oninput="peRenderPreview()"></div>
               <div class="field"><label>Data do Câmbio Sinal</label>
@@ -5501,8 +5502,9 @@ function renderPedidoEmbarque() {
               <div class="field"><label>Câmbio Saldo (R$)</label>
                 <input type="number" id="pe-cambio-saldo" step="0.0001" min="0" placeholder="0,0000" oninput="peRenderPreview()"></div>
             </div>
+            <div id="pe-ctrl-np" style="display:none"></div>
             <div class="g3">
-              <div class="field"><label>Data prev. pagamento saldo</label>
+              <div class="field" id="pe-ctrl-datapag"><label>Data prev. pagamento saldo</label>
                 <input type="date" id="pe-data-pagamento" oninput="peRenderPreview()"></div>
               <div class="field"><label>Condição de pagamento</label>
                 <input type="text" id="pe-cond-pgto" placeholder="Ex: 20% Sinal / 80% Saldo" oninput="peRenderPreview()"></div>
@@ -5534,6 +5536,17 @@ function _peRecs() {
 function peCondPgto(proc) {
   const recs = _peRecs();
   if (!recs.length) return '';
+  if (peNParcelas()) {
+    // 3+ parcelas: estrutura real (antecipadas × após faturamento), sem "SINAL"
+    // quando nenhuma é antecipada.
+    const par = _peParcelas();
+    const ant = par.filter(p => p.antecipado), pos = par.filter(p => !p.antecipado);
+    const pct = l => fmtN(l.reduce((s, p) => s + p.pct, 0) * 100, 0);
+    const posTxt = pos.length === 1 ? `${pct(pos)}% APÓS FATURAMENTO` : `${pct(pos)}% EM ${pos.length}X APÓS FATURAMENTO`;
+    if (!ant.length) return posTxt;
+    const antTxt = ant.length === 1 ? `${pct(ant)}% ANTECIPADO` : `${pct(ant)}% ANTECIPADO EM ${ant.length}X`;
+    return pos.length ? `${antTxt} + ${posTxt}` : antTxt;
+  }
   if (recs.length === 1) return '100% À VISTA';
   const pct0 = (recs[0] && recs[0].percentual != null) ? recs[0].percentual : 0;
   const pct1 = (recs[1] && recs[1].percentual != null) ? recs[1].percentual : (1 - pct0);
@@ -5544,6 +5557,74 @@ function peFmtData(v) {
   if (!v) return '—';
   const m = String(v).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : String(v);
+}
+
+// true quando o cliente tem 3+ parcelas (a prazo) → caminho N. 1 ou 2 parcelas
+// seguem o caminho sinal/saldo original (inalterado).
+function peNParcelas() {
+  return _peRecs().length >= 3;
+}
+
+// Monta _pePar (caminho N) a partir de _peRecs(): câmbio da parcela → da anterior
+// → fiscal/DI; data = data_prevista. Só memória — nada é gravado.
+function _peMontarPar() {
+  const proc = _peProcesso || {};
+  const camFiscal = proc.cambios?.fiscal?.taxa || proc.cambios?.di?.taxa || 0;
+  const isoData = v => /^\d{4}-\d{2}-\d{2}/.test(v || '') ? String(v).slice(0, 10) : '';
+  let camAnt = 0;
+  _pePar = peNParcelas() ? _peRecs().map(r => {
+    const cambio = parseFloat(r.cambio) || camAnt || camFiscal || 0;
+    camAnt = cambio;
+    return { cambio, data: isoData(r.data_prevista) };
+  }) : [];
+}
+
+// Parcelas do cliente no caminho N, com câmbio/data editados (_pePar).
+// % ausente → divide o restante (1 − soma dos informados) entre as sem %.
+// Antecipada = data < prev. embarque (mesma regra do Memorando); sem data →
+// após faturamento. Todas entram (inclusive recebidas): o PE é a estrutura acordada.
+function _peParcelas() {
+  const recs = _peRecs();
+  const emb = String(_peProcesso?.dados_gerais?.prev_embarque || '').slice(0, 10);
+  const semPct = recs.filter(r => r.percentual == null).length;
+  const somaPct = recs.reduce((s, r) => s + (r.percentual != null ? r.percentual : 0), 0);
+  return recs.map((r, k) => {
+    const ed = _pePar[k] || {};
+    const data = ed.data || '';
+    return {
+      descricao: r.descricao || '',
+      pct: r.percentual != null ? r.percentual : Math.max(0, 1 - somaPct) / semPct,
+      cambio: parseFloat(ed.cambio) || 0,
+      data,
+      antecipado: !!(emb && data && data < emb)
+    };
+  });
+}
+
+// Controles por parcela (caminho N): câmbio e data editáveis antes de imprimir.
+function _peRenderCtrlPar() {
+  const np = peNParcelas();
+  const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
+  show('pe-ctrl-2p', !np); show('pe-ctrl-datapag', !np);
+  const box = document.getElementById('pe-ctrl-np');
+  if (!box) return;
+  box.style.display = np ? 'block' : 'none';
+  if (!np) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="g3" style="font-size:12px;font-weight:600;color:var(--cinza-med)">
+      <div>Parcela</div><div>Câmbio (R$)</div><div>Data prevista</div></div>` +
+    _peParcelas().map((p, k) => `<div class="g3">
+      <div class="field" style="justify-content:center">${esc(p.descricao || 'Parcela ' + (k + 1))} — ${fmtN(p.pct * 100, 1)}%</div>
+      <div class="field"><input type="number" step="0.0001" min="0" placeholder="0,0000" value="${_pePar[k].cambio || ''}" oninput="peSetPar(${k}, 'cambio', this.value)"></div>
+      <div class="field"><input type="date" value="${_pePar[k].data || ''}" oninput="peSetPar(${k}, 'data', this.value)"></div>
+    </div>`).join('');
+}
+
+function peSetPar(k, campo, v) {
+  if (!_pePar[k]) return;
+  _pePar[k][campo] = campo === 'cambio' ? (parseFloat(v) || 0) : (v || '');
+  // data muda a classificação antecipado/após faturamento → refaz a condição
+  if (campo === 'data') document.getElementById('pe-cond-pgto').value = peCondPgto(_peProcesso);
+  peRenderPreview();
 }
 
 function peSelecionar(id) {
@@ -5604,7 +5685,9 @@ function _pePreencherCampos() {
   document.getElementById('pe-cambio-saldo').value   = (saldoRec?.cambio || cambioSinal) || '';
   // Data do saldo: 2ª parcela; com uma só parcela, usa a data da primeira
   document.getElementById('pe-data-pagamento').value = isoData(saldoRec?.data_prevista || sinalRec?.data_prevista || g.prev_embarque);
+  _peMontarPar();
   document.getElementById('pe-cond-pgto').value      = peCondPgto(proc);
+  _peRenderCtrlPar();
 }
 
 function peCompute() {
@@ -5625,8 +5708,14 @@ function peCompute() {
   // Uma só parcela (100% à vista) → saldo = 0
   const pctSaldo = (saldoRec && saldoRec.percentual != null) ? saldoRec.percentual : (recs.length > 1 ? (1 - pctSinal) : 0);
 
-  // Câmbio médio ponderado pelos percentuais; sem parcelas → câmbio saldo
-  const cambioMedio = temParcelas
+  // Caminho N (3+ parcelas): uma linha por parcela, câmbio próprio de cada uma
+  const parcelas = peNParcelas() ? _peParcelas() : null;
+
+  // Câmbio médio ponderado pelos percentuais (caminho N: por TODAS as parcelas);
+  // sem parcelas → câmbio saldo
+  const cambioMedio = parcelas
+    ? parcelas.reduce((s, p) => s + p.pct * 100 * p.cambio, 0) / 100
+    : temParcelas
     ? (pctSinal * 100 * cambioSinal + pctSaldo * 100 * cambioSaldo) / 100
     : cambioSaldo;
 
@@ -5651,8 +5740,51 @@ function peCompute() {
   const saldoPagarUsd = saldoUsd;   // SALDO A PAGAR = SALDO
   const saldoPagarBrl = saldoBrl;
 
+  if (parcelas) {
+    // Antecipadas = "sinal"; SALDO A PAGAR = soma das após faturamento
+    parcelas.forEach(p => { p.usd = totUsd * p.pct; p.brl = p.usd * p.cambio; });
+    const soma = (l, k) => l.reduce((s, p) => s + p[k], 0);
+    const ant = parcelas.filter(p => p.antecipado), pos = parcelas.filter(p => !p.antecipado);
+    return { rows, totQtd, totUsd, totBrl, parcelas,
+             sinalUsd: soma(ant, 'usd'), sinalBrl: soma(ant, 'brl'),
+             saldoPagarUsd: soma(pos, 'usd'), saldoPagarBrl: soma(pos, 'brl'),
+             cambioSinal, cambioSaldo, cambioMedio, pctSinal: soma(ant, 'pct'), pctSaldo: soma(pos, 'pct') };
+  }
+
   return { rows, totQtd, totUsd, totBrl, sinalUsd, sinalBrl,
            saldoPagarUsd, saldoPagarBrl, cambioSinal, cambioSaldo, cambioMedio, pctSinal, pctSaldo };
+}
+
+// Caminho N: linhas da tabela financeira (uma por parcela + total a pagar),
+// data de 1º vencimento após faturamento e texto do pedido de pagamento.
+function _peFinN(d) {
+  const par = d.parcelas;
+  const ant = par.filter(p => p.antecipado), pos = par.filter(p => !p.antecipado);
+  let ia = 0, ip = 0;
+  const linhas = par.map((p, k) => {
+    const lbl = p.antecipado
+      ? (ant.length === 1 ? 'SINAL' : `ANTECIPADO ${++ia}/${ant.length}`)
+      : `PARCELA ${++ip}/${pos.length}`;
+    return `<tr>
+          <td class="lbl">${lbl} (${fmtN(p.pct * 100, 0)}%) — ${peFmtData(p.data)}</td>
+          <td class="r" id="pe-par-usd-${k}">USD ${fmtN(p.usd, 2)}</td>
+          <td class="r" id="pe-par-brl-${k}">R$ ${fmtN(p.brl, 2)}</td>
+        </tr>`;
+  }).join('');
+  const lblTot = ant.length ? 'SALDO A PAGAR' : 'TOTAL A PAGAR';
+  const fin = `${linhas}
+        <tr class="saldo-pagar">
+          <td class="lbl">${lblTot}</td>
+          <td class="r" id="pe-info-sptusd">USD ${fmtN(d.saldoPagarUsd, 2)}</td>
+          <td class="r" id="pe-info-saldopbrl">R$ ${fmtN(d.saldoPagarBrl, 2)}</td>
+        </tr>`;
+  const dataPag = peFmtData((pos[0] || par[par.length - 1] || {}).data);
+  const nTxt = pos.length === 1 ? '' : ` em ${pos.length} parcelas`;
+  const pedido = ant.length
+    ? `solicitamos pagamento do SALDO de <b id="pe-saldo-valor">R$ ${fmtN(d.saldoPagarBrl, 2)}</b>${nTxt}, conforme vencimentos acima,`
+    : `solicitamos pagamento no valor de <b id="pe-saldo-valor">R$ ${fmtN(d.saldoPagarBrl, 2)}</b>${nTxt}, conforme vencimentos acima,`;
+  const venc = pos.length > 1 ? `com 1º vencimento em: ${dataPag}` : `no dia: ${dataPag}`;
+  return { fin, dataPag, pedido, venc };
 }
 
 function peDocHTML(forPrint) {
@@ -5660,7 +5792,8 @@ function peDocHTML(forPrint) {
   const g = proc.dados_gerais || {};
   const d = peCompute();
   const cliente   = _peClienteSel || g.cliente || g.fornecedor || '—';
-  const dataPag   = peFmtData(val('pe-data-pagamento'));
+  const finN      = d.parcelas ? _peFinN(d) : null;   // caminho N (3+ parcelas)
+  const dataPag   = finN ? finN.dataPag : peFmtData(val('pe-data-pagamento'));
 
   const pctSinal = (d.pctSinal || 0) * 100;
   const pctSaldo = (d.pctSaldo || 0) * 100;
@@ -5697,13 +5830,13 @@ function peDocHTML(forPrint) {
         </div>
         <div>
           <span>CLIENTE:</span> ${esc(cliente)}<span class="sep">|</span>
-          <span>CÂMBIO SINAL:</span> R$ ${fmtN(d.cambioSinal, 4)}<span class="sep">|</span>
-          <span>CÂMBIO SALDO:</span> R$ ${fmtN(d.cambioSaldo, 4)}
+          ${finN ? `<span>CÂMBIO MÉDIO:</span> R$ ${fmtN(d.cambioMedio, 4)}` : `<span>CÂMBIO SINAL:</span> R$ ${fmtN(d.cambioSinal, 4)}<span class="sep">|</span>
+          <span>CÂMBIO SALDO:</span> R$ ${fmtN(d.cambioSaldo, 4)}`}
         </div>
       </div>
 
       <table class="pe-fin">
-        ${peDuasParcelas() ? `
+        ${finN ? finN.fin : peDuasParcelas() ? `
         <tr>
           <td class="lbl">SINAL (${fmtN(pctSinal, 0)}%)</td>
           <td class="r" id="pe-info-sinalusd">USD ${fmtN(d.sinalUsd, 2)}</td>
@@ -5760,12 +5893,12 @@ function peDocHTML(forPrint) {
 
       <div class="pe-saldo-txt">
         Prezado cliente, segue confirmação de pedido com as quantidades embarcadas,
-        ${peDuasParcelas()
+        ${finN ? finN.pedido : peDuasParcelas()
           ? `solicitamos pagamento SALDO de <b id="pe-saldo-valor">R$ ${fmtN(d.saldoPagarBrl, 2)}</b>`
           : `solicitamos pagamento no valor de <b id="pe-saldo-valor">R$ ${fmtN(d.totBrl, 2)}</b>`}
         na conta da Pilar Imports Ltda:
         (BANCO SANTANDER / AGENCIA: 0108 / CONTA: 13.008612-0 / CNPJ: 43.954.200/0001-96 — BANCO ITAU-341 / AGENCIA: 0196 / CONTA 99701-9 / CNPJ: 43.954.200/0001-96),
-        no dia: ${dataPag}.
+        ${finN ? finN.venc : `no dia: ${dataPag}`}.
       </div>
 
       <table class="pe-datas">
@@ -5812,6 +5945,16 @@ function peRefreshNumbers() {
   set('pe-tot-qtd', fmtN(d.totQtd, 0));
   set('pe-tot-usd', `USD ${fmtN(d.totUsd, 2)}`);
   set('pe-tot-brl', `R$ ${fmtN(d.totBrl, 2)}`);
+  if (d.parcelas) {
+    d.parcelas.forEach((p, k) => {
+      set(`pe-par-usd-${k}`, `USD ${fmtN(p.usd, 2)}`);
+      set(`pe-par-brl-${k}`, `R$ ${fmtN(p.brl, 2)}`);
+    });
+    set('pe-info-sptusd', `USD ${fmtN(d.saldoPagarUsd, 2)}`);
+    set('pe-info-saldopbrl', `R$ ${fmtN(d.saldoPagarBrl, 2)}`);
+    set('pe-saldo-valor', `R$ ${fmtN(d.saldoPagarBrl, 2)}`);
+    return;
+  }
   if (peDuasParcelas()) {
     set('pe-info-sinalusd', `USD ${fmtN(d.sinalUsd, 2)}`);
     set('pe-info-sinalbrl', `R$ ${fmtN(d.sinalBrl, 2)}`);
