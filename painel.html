@@ -5582,7 +5582,7 @@ function _peCambioFornecedor() {
   });
   const somaPct = par.reduce((s, p) => s + p.pct, 0);
   if (somaPct <= 0) return null;
-  return { cambio: par.reduce((s, p) => s + p.pct * p.cambio, 0) / somaPct, parcelas: par };
+  return { cambio: par.reduce((s, p) => s + p.pct * p.cambio, 0) / somaPct, parcelas: par, somaPct };
 }
 
 // Monta _pePar (caminho N) a partir de _peRecs(): câmbio da parcela → da anterior
@@ -5786,7 +5786,23 @@ function peCompute() {
 
   return { rows, totQtd, totUsd, totBrl, sinalUsd, sinalBrl,
            saldoPagarUsd, saldoPagarBrl, cambioSinal, cambioSaldo, cambioMedio, pctSinal, pctSaldo,
-           ...(camForn ? { camFornecedor: true } : {}) };
+           ...(camForn ? { camFornecedor: true,
+             // Uma linha por parcela do fornecedor no documento; USD = totUsd·pct/Σpct
+             // → Σ R$ das linhas = Total R$ dos itens (câmbio médio é a média ponderada).
+             // Valores em centavos; a última parcela absorve o resíduo do arredondamento
+             // → soma exibida bate ao centavo com TOTAL A PAGAR.
+             parcForn: (() => {
+               const c = v => Math.round(v * 100) / 100;
+               let accUsd = 0, accBrl = 0;
+               const n = camForn.parcelas.length;
+               return camForn.parcelas.map((p, k) => {
+                 const raw = totUsd * p.pct / camForn.somaPct;
+                 const usd = k < n - 1 ? c(raw) : c(c(totUsd) - accUsd);
+                 const brl = k < n - 1 ? c(raw * p.cambio) : c(c(totBrl) - accBrl);
+                 accUsd = c(accUsd + usd); accBrl = c(accBrl + brl);
+                 return { ...p, usd, brl };
+               });
+             })() } : {}) };
 }
 
 // Caminho N: linhas da tabela financeira (uma por parcela + total a pagar),
@@ -5870,7 +5886,17 @@ function peDocHTML(forPrint) {
       </div>
 
       <table class="pe-fin">
-        ${finN ? finN.fin : peDuasParcelas() ? `
+        ${finN ? finN.fin : d.parcForn ? `${d.parcForn.map((p, k) => `
+        <tr>
+          <td class="lbl">${k === 0 ? 'SINAL' : k === 1 ? 'SALDO' : 'PARCELA ' + (k + 1)} (${fmtN(p.pct * 100, 0)}%) — R$ ${fmtN(p.cambio, 4)}${p.viaDI ? ' (DI)' : ''}</td>
+          <td class="r" id="pe-pf-usd-${k}">USD ${fmtN(p.usd, 2)}</td>
+          <td class="r" id="pe-pf-brl-${k}">R$ ${fmtN(p.brl, 2)}</td>
+        </tr>`).join('')}
+        <tr class="saldo-pagar">
+          <td class="lbl">TOTAL A PAGAR</td>
+          <td class="r" id="pe-info-tptusd">USD ${fmtN(d.totUsd, 2)}</td>
+          <td class="r" id="pe-info-tptbrl">R$ ${fmtN(d.totBrl, 2)}</td>
+        </tr>` : peDuasParcelas() ? `
         <tr>
           <td class="lbl">SINAL (${fmtN(pctSinal, 0)}%)</td>
           <td class="r" id="pe-info-sinalusd">USD ${fmtN(d.sinalUsd, 2)}</td>
@@ -5997,6 +6023,10 @@ function peRefreshNumbers() {
     set('pe-info-sptusd', `USD ${fmtN(d.saldoPagarUsd, 2)}`);
     set('pe-info-saldopbrl', `R$ ${fmtN(d.saldoPagarBrl, 2)}`);
   } else {
+    (d.parcForn || []).forEach((p, k) => {
+      set(`pe-pf-usd-${k}`, `USD ${fmtN(p.usd, 2)}`);
+      set(`pe-pf-brl-${k}`, `R$ ${fmtN(p.brl, 2)}`);
+    });
     set('pe-info-totusd', `USD ${fmtN(d.totUsd, 2)}`);
     set('pe-info-totbrl', `R$ ${fmtN(d.totBrl, 2)}`);
     set('pe-info-tptusd', `USD ${fmtN(d.totUsd, 2)}`);

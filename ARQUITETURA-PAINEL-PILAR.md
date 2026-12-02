@@ -368,7 +368,16 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
     `totBrl`) e devolve `camFornecedor: true`; `peDocHTML` troca o cabeçalho
     `CÂMBIO SINAL | CÂMBIO SALDO` por **`CÂMBIO MÉDIO`**; `_peRenderCtrlPar` esconde
     `pe-ctrl-2p` (inputs sem efeito) e mostra em `pe-ctrl-np` o detalhamento só leitura
-    ("R$ 5,5647 = Sinal 30% @ 5,8825 + Saldo 70% @ 5,4285"). **Cliente sinal+saldo (2) e
+    ("R$ 5,5647 = Sinal 30% @ 5,8825 + Saldo 70% @ 5,4285").
+    **Tabela financeira (`pe-fin`):** no lugar de "PAGAMENTO TOTAL", `peCompute` devolve
+    `parcForn[]` e `peDocHTML` desenha uma linha por parcela do fornecedor — rótulo
+    `SINAL` (1ª) / `SALDO` (2ª) / `PARCELA k` (3+), `(pct%) — R$ câmbio` (+ "(DI)" no
+    fallback), USD = `totUsd·pct/Σpct`, R$ = USD × câmbio da parcela (ids
+    `pe-pf-usd-k`/`pe-pf-brl-k`, atualizados por `peRefreshNumbers`) — e fecha com
+    `TOTAL A PAGAR` (`totUsd`/`totBrl`). Valores em centavos; a **última parcela absorve o
+    resíduo de arredondamento** → Σ das linhas = TOTAL A PAGAR ao centavo. Ex. PIL-010
+    (USD 113.624,13; 20% @ 5,16 + 80% @ 5,4925): SINAL R$ 117.260,10 + SALDO
+    R$ 499.264,43 = R$ 616.524,53. **Cliente sinal+saldo (2) e
     a prazo (3+) seguem pelas parcelas do CLIENTE — diff zero validado em jsdom.**
   - **Pagamento do saldo — à vista x a prazo** (seção *Sinal*): select
     `prop-pgmodalidade`; a prazo mostra Nº de parcelas (**≥1**), periodicidade
