@@ -5565,6 +5565,26 @@ function peNParcelas() {
   return _peRecs().length >= 3;
 }
 
+// Cliente 100% à vista (1 parcela): câmbio do PE = média ponderada das parcelas
+// do FORNECEDOR (pagamentos_fornecedor — sinal no fechamento, saldo pós-embarque),
+// Σ(pct·câmbio)/Σpct; parcela sem câmbio → Câmbio DI. Sem pagamentos (ou Σpct = 0)
+// → null = comportamento anterior (câmbio da parcela única do cliente).
+function _peCambioFornecedor() {
+  if (_peRecs().length !== 1) return null;
+  const proc = _peProcesso || {};
+  const pags = proc.pagamentos_fornecedor || [];
+  if (!pags.length) return null;
+  const camDI = parseFloat(proc.cambios?.di?.taxa) || parseFloat(proc.cambios?.fiscal?.taxa) || 0;
+  const par = pags.map(p => {
+    const cam = parseFloat(p.cambio) || 0;
+    return { descricao: p.descricao || '', pct: parseFloat(p.percentual) || 0,
+             cambio: cam || camDI, viaDI: !cam };
+  });
+  const somaPct = par.reduce((s, p) => s + p.pct, 0);
+  if (somaPct <= 0) return null;
+  return { cambio: par.reduce((s, p) => s + p.pct * p.cambio, 0) / somaPct, parcelas: par };
+}
+
 // Monta _pePar (caminho N) a partir de _peRecs(): câmbio da parcela → da anterior
 // → fiscal/DI; data = data_prevista. Só memória — nada é gravado.
 function _peMontarPar() {
@@ -5604,11 +5624,20 @@ function _peParcelas() {
 // Controles por parcela (caminho N): câmbio e data editáveis antes de imprimir.
 function _peRenderCtrlPar() {
   const np = peNParcelas();
+  const camForn = np ? null : _peCambioFornecedor();
   const show = (id, on) => { const el = document.getElementById(id); if (el) el.style.display = on ? '' : 'none'; };
-  show('pe-ctrl-2p', !np); show('pe-ctrl-datapag', !np);
+  show('pe-ctrl-2p', !np && !camForn); show('pe-ctrl-datapag', !np);
   const box = document.getElementById('pe-ctrl-np');
   if (!box) return;
-  box.style.display = np ? 'block' : 'none';
+  box.style.display = (np || camForn) ? 'block' : 'none';
+  if (camForn) {
+    // À vista: câmbio vem dos pagamentos ao fornecedor (Seção 5) — só leitura
+    box.innerHTML = `<div class="field"><label>Câmbio médio (pagamentos ao fornecedor)</label>
+      <div style="padding:6px 0"><b>R$ ${fmtN(camForn.cambio, 4)}</b> = ` +
+      camForn.parcelas.map(p => `${esc(p.descricao || 'Parcela')} ${fmtN(p.pct * 100, 1)}% @ ${fmtN(p.cambio, 4)}${p.viaDI ? ' (DI)' : ''}`).join(' + ') +
+      `</div></div>`;
+    return;
+  }
   if (!np) { box.innerHTML = ''; return; }
   box.innerHTML = `<div class="g3" style="font-size:12px;font-weight:600;color:var(--cinza-med)">
       <div>Parcela</div><div>Câmbio (R$)</div><div>Data prevista</div></div>` +
@@ -5713,8 +5742,12 @@ function peCompute() {
 
   // Câmbio médio ponderado pelos percentuais (caminho N: por TODAS as parcelas);
   // sem parcelas → câmbio saldo
+  // Cliente 100% à vista → média ponderada dos pagamentos ao fornecedor
+  const camForn = parcelas ? null : _peCambioFornecedor();
   const cambioMedio = parcelas
     ? parcelas.reduce((s, p) => s + p.pct * 100 * p.cambio, 0) / 100
+    : camForn
+    ? camForn.cambio
     : temParcelas
     ? (pctSinal * 100 * cambioSinal + pctSaldo * 100 * cambioSaldo) / 100
     : cambioSaldo;
@@ -5752,7 +5785,8 @@ function peCompute() {
   }
 
   return { rows, totQtd, totUsd, totBrl, sinalUsd, sinalBrl,
-           saldoPagarUsd, saldoPagarBrl, cambioSinal, cambioSaldo, cambioMedio, pctSinal, pctSaldo };
+           saldoPagarUsd, saldoPagarBrl, cambioSinal, cambioSaldo, cambioMedio, pctSinal, pctSaldo,
+           ...(camForn ? { camFornecedor: true } : {}) };
 }
 
 // Caminho N: linhas da tabela financeira (uma por parcela + total a pagar),
@@ -5830,7 +5864,7 @@ function peDocHTML(forPrint) {
         </div>
         <div>
           <span>CLIENTE:</span> ${esc(cliente)}<span class="sep">|</span>
-          ${finN ? `<span>CÂMBIO MÉDIO:</span> R$ ${fmtN(d.cambioMedio, 4)}` : `<span>CÂMBIO SINAL:</span> R$ ${fmtN(d.cambioSinal, 4)}<span class="sep">|</span>
+          ${(finN || d.camFornecedor) ? `<span>CÂMBIO MÉDIO:</span> R$ ${fmtN(d.cambioMedio, 4)}` : `<span>CÂMBIO SINAL:</span> R$ ${fmtN(d.cambioSinal, 4)}<span class="sep">|</span>
           <span>CÂMBIO SALDO:</span> R$ ${fmtN(d.cambioSaldo, 4)}`}
         </div>
       </div>

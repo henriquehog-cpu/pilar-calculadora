@@ -212,7 +212,8 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
   - **Tabela de itens do Pedido de Embarque** (`peDocHTML`/`peLinhasHTML`, 7 colunas):
     `Descrição | Qtd Embarcada | Un | Preço Unit USD | Preço Unit R$ | Total USD | Total R$`.
     **Preço Unit R$** = `r.precoBrl` (já calculado em `peCompute`: `pvUsd × cambioMedio`,
-    o câmbio médio ponderado por todas as parcelas do cliente), exibido com **4 casas** — mesma precisão do
+    o câmbio médio ponderado por todas as parcelas do cliente — ou, no cliente 100% à vista,
+    pelas parcelas do fornecedor; ver *PE à vista*), exibido com **4 casas** — mesma precisão do
     Preço Unit USD. É só renderização: o motor (`peCompute`) não mudou. No `tfoot`,
     Un / Preço Unit USD / Preço Unit R$ ficam vazias (não somam); só Qtd, Total USD e
     Total R$ totalizam. `peRefreshNumbers` não toca nessa célula — `precoBrl` não
@@ -356,6 +357,19 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
       vencimentos acima, … com 1º vencimento em: <data>"; Prev. Pagamento = 1ª parcela após
       faturamento. `peCondPgto`: "20% ANTECIPADO + 80% EM 4X APÓS FATURAMENTO" /
       "100% EM 3X APÓS FATURAMENTO". `peRefreshNumbers` atualiza os ids indexados.
+  - **PE à vista — câmbio pelos pagamentos ao fornecedor** — gate: `_peRecs().length === 1`
+    (cliente 100% à vista; nunca no caminho N). `_peCambioFornecedor()` devolve
+    `cambioMedio = Σ(pct_i·câmbio_i)/Σpct_i` sobre `proc.pagamentos_fornecedor` (Seção 5 —
+    sinal no fechamento + saldo pós-embarque, câmbios diferentes); parcela sem câmbio →
+    `cambios.di.taxa` (→ fiscal se DI vazio), marcada "(DI)". Sem pagamentos ou Σpct = 0 →
+    `null` = comportamento anterior (câmbio da parcela única do cliente, input
+    `pe-cambio-sinal`). Com o gate ativo: `peCompute` usa esse `cambioMedio` para
+    `precoBrl`/`totBrl` (→ PAGAMENTO TOTAL / TOTAL A PAGAR e texto do pedido, que já usam
+    `totBrl`) e devolve `camFornecedor: true`; `peDocHTML` troca o cabeçalho
+    `CÂMBIO SINAL | CÂMBIO SALDO` por **`CÂMBIO MÉDIO`**; `_peRenderCtrlPar` esconde
+    `pe-ctrl-2p` (inputs sem efeito) e mostra em `pe-ctrl-np` o detalhamento só leitura
+    ("R$ 5,5647 = Sinal 30% @ 5,8825 + Saldo 70% @ 5,4285"). **Cliente sinal+saldo (2) e
+    a prazo (3+) seguem pelas parcelas do CLIENTE — diff zero validado em jsdom.**
   - **Pagamento do saldo — à vista x a prazo** (seção *Sinal*): select
     `prop-pgmodalidade`; a prazo mostra Nº de parcelas (**≥1**), periodicidade
     (mensal/quinzenal) e **Dias para 1ª parcela (após faturamento)** (`prop-pgdias1a`,
