@@ -660,6 +660,38 @@ serializações do atributo `style`) p/ valores tipo `USD 11.687,86` não quebra
 (d) restringe `pageBreakInside:avoid` a `tr`/`.cot-hdr`/`.cot-nota` (não à tabela nem ao
 `.cot-footer`), deixando o rodapé fluir na mesma página quando couber.
 
+**Cotação — custos de importação (opcional):** checkbox `#cot_custos_imp` ("Incluir custos
+de importação na cotação") no card "Configuração da Cotação"; **default desligado** →
+cotação (tela e PDF) byte-idêntica à anterior. Persistido em `getSimState().cot_custos_imp`
+(bool); sim legada sem o campo → desligado. Ligado, `showCotacao()` injeta
+`cotacaoCustosHtml()` (um `div.cot-anexo`) entre os campos livres e o `.cot-footer`, com:
+- **"Custos de Importação (totais do processo)"** — as linhas da seção *Importação* do
+  Resumo Fiscal (CIF USD/R$, II, IPI, PIS/COFINS Imp, ICMS Imp informativo, AFRMM,
+  Siscomex, Dif. Frete, despachante, agente, armazenagem, capatazia, oplog, frete rodo,
+  Custo Bruto, créditos PIS/COFINS/IPI, Custo Final). **Mesmos números:** o `calcAll` grava
+  `_fiscalAtual = { t, itens }` (o `t` que alimenta o `renderResumoFiscal` + importação por
+  item com o NCM) e a cotação lê dali; créditos/custo bruto vêm de `importacaoCreditos(t)`,
+  helper compartilhado com o `renderResumoFiscal` (créditos = 0 no Presumido).
+- **"Resumo por NCM"** — itens agrupados por `ncm_<id>` (vazio → "Sem NCM"; ordem da 1ª
+  ocorrência; "(N itens)" quando agrupa): CIF R$, II, IPI, PIS Imp, COFINS Imp, ICMS Imp e
+  Total Impostos (= soma dos 5, **inclui ICMS-imp informativo** — nota no rodapé da tabela).
+  Linha TOTAL = totais do bloco acima (soma das linhas bate).
+- **Nunca** entra na cotação a seção Venda (ICMS efetivo, PIS/COFINS venda, CSLL, IR,
+  comissão), lucro ou margem — ligado ou desligado.
+- **PDF:** com anexo, `gerarPdfCotacao` tira o `.cot-anexo` do clone e gera um PDF em
+  **duas partes** (`from(clone).toPdf()` → `pdf.addPage()` → `from(anexoWrap)`), o anexo
+  começando em página nova, também a 1020px. As quebras do anexo são feitas por
+  `_pdfQuebrasAnexo` (espaçadores antes de título/linha/nota que cruzariam a borda) com o
+  pagebreak do html2pdf desligado nessa parte. Motivo: o html2pdf mede a página em px de
+  tela (277mm ≈ 1047px), mas a cotação é renderizada a 1020px e reduzida a 190mm (página
+  real ≈ 1487px) — as quebras dele caem a ~70% da folha. **Pendência conhecida (anterior,
+  não tocada):** a parte da proposta segue com o pagebreak do html2pdf; com muitos itens
+  (~14 + opção a prazo) surge um vão no meio da tabela e uma 2ª página quase vazia.
+  Impressão (`window.print`): `@media print .cot-anexo{break-before:page}`.
+- Validação: jsdom com OFF = diff zero (tela, clone do PDF, Resumo Fiscal, estado) em 8
+  cenários; ON: as 21 linhas do bloco = Resumo Fiscal, soma por NCM = TOTAL = bloco, sem
+  termos de venda; PDF real (Chrome headless + pdf.js) com 3 e 14 NCMs.
+
 ---
 
 ## 5. O CÁLCULO — régua fiscal
