@@ -585,6 +585,27 @@ presumida 44.482,15, IRPJ 6.672,32, CSLL 4.003,39, adicional 0 — batem. Real c
 diff zero (só ramos guardados por `regime==='presumido'`). **Fase 2 levou o regime ao
 motor do processo (`calc.js`/`calc-processo.js`) — ver §5.**
 
+**Modal (Marítimo | Aéreo) — só na Calculadora (`index.html`):** select `#modal` no card
+"Informações do Processo" (antes do frete), valores `'maritimo'` (padrão) | `'aereo'`, lido
+por `getModal()`. Persistido em `getSimState().modal`; sim legada sem o campo →
+`'maritimo'` no `applySimState` (diff zero). **AFRMM é tributo só do marítimo:** a fórmula
+vive SÓ em `afrmmDe(freteRS)` (marítimo = 8% × frete R$ + R$20; aéreo = **0**), usada nos
+três pontos — `updateAFRMM()` (campo `c_afrmm` → `totalCF`/`#total_cf`), `calcItem`
+(`afrmmItem` → Custo Desembaraço, `custoImpTotal`/`custoImpUnit`, `cfRat`, loop do PV) e
+`calcAll` (`t.afrmm` do Resumo Fiscal / anexo do PDF interno). AFRMM não entra no CIF nem na
+base de nenhum imposto ⇒ no aéreo o custo final cai **exatamente** o AFRMM e o PV para a
+mesma margem alvo cai junto (CIF/II/IPI/PIS/COFINS/ICMS-imp inalterados). Apresentação (em
+`aplicarRotulosTipoVenda`, início do `calcAll`): no aéreo o `c_afrmm` fica `0.00` e
+`disabled`, nota "AFRMM não se aplica (modal aéreo)", cabeçalho ganha " | Modal Aéreo"
+(`#hdr_modal`; vazio no marítimo). **Não chega ao painel** (`calc.js` segue com AFRMM sempre).
+Observação (anterior, não alterada): o campo `c_afrmm` soma R$20 **uma vez por processo**
+(8% × frete total + 20), enquanto o motor soma R$20 **por item** — com 3 itens o Resumo
+Fiscal mostra R$40 a mais que o campo. Validação jsdom (16 cenários: Real/Presumido ×
+Inter/Interna × PV manual × DIFAL): sim legada e "marítimo" com diff zero em `r_*`/`s_*`,
+`c_afrmm`, `total_cf`, PV, margem, Resumo Fiscal, cotação, PDF cliente e interno; aéreo:
+AFRMM 0 nos 3 pontos, custo final e `cfRat` caem exatamente o AFRMM por item, margem alvo
+mantida com PV menor.
+
 **Tipo de venda (Interestadual | Interna MG) — só na Calculadora (`index.html`):** select
 `#tipo_venda` no card "Informações do Processo" (ao lado do Regime), valores
 `'interestadual'` (padrão) | `'interna'`, lido por `getTipoVenda()`. Persistido em

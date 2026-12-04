@@ -244,7 +244,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
 <div class="header">
   <img src="/logo_pilar.png" style="height:50px">
-  <h1>Calculadora de Importação — Lucro Real | MG | Venda <span id="hdr_tipo_venda">Interestadual</span></h1>
+  <h1>Calculadora de Importação — Lucro Real | MG | Venda <span id="hdr_tipo_venda">Interestadual</span><span id="hdr_modal"></span></h1>
   <a href="./painel.html" style="margin-left:auto;color:rgba(255,255,255,.75);font-size:13px;text-decoration:none">Painel Operacional →</a>
 </div>
 
@@ -267,6 +267,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <label>Dólar Fiscal (R$) <span id="ptax-badge" style="font-size:10px;color:var(--turquesa);font-weight:normal"></span></label>
         <input type="number" id="dolar" value="5.80" step="0.01" min="0" oninput="onFreteChange()">
         <span class="note" id="ptax-note">Carregando PTAX...</span>
+      </div>
+      <div class="field">
+        <label>Modal</label>
+        <select id="modal" onchange="calcAll()">
+          <option value="maritimo">Marítimo</option>
+          <option value="aereo">Aéreo</option>
+        </select>
+        <span class="note" id="modal_note">AFRMM aplicado (só marítimo)</span>
       </div>
       <div class="field">
         <label>Frete por Container (USD)</label>
@@ -328,7 +336,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
       <div class="field">
         <label>AFRMM (R$)</label>
         <input type="number" id="c_afrmm" step="1" min="0" readonly class="ro">
-        <span class="note">Auto: (frete R$ × 8%) + R$20 fixo — planilha CALCULO GERAL</span>
+        <span class="note" id="c_afrmm_note">Auto: (frete R$ × 8%) + R$20 fixo — planilha CALCULO GERAL</span>
       </div>
       <div class="field">
         <label>Despachante (R$)</label>
@@ -634,6 +642,7 @@ function getSimState() {
     comissao:      n('comissao'),
     regime:        getRegime(),
     tipo_venda:    getTipoVenda(),
+    modal:         getModal(),
     c_siscomex:    n('c_siscomex'),
     c_despachante: n('c_despachante'),
     c_agente:      n('c_agente'),
@@ -675,6 +684,8 @@ function applySimState(state) {
   set('regime',         state.regime || 'real');
   // Tipo de venda: sim legada (sem o campo) → 'interestadual' (comportamento anterior, diff zero).
   set('tipo_venda',     state.tipo_venda === 'interna' ? 'interna' : 'interestadual');
+  // Modal: sim legada (sem o campo) → 'maritimo' (AFRMM como sempre, diff zero).
+  set('modal',          state.modal === 'aereo' ? 'aereo' : 'maritimo');
   set('c_siscomex',     state.c_siscomex);
   set('c_despachante',  state.c_despachante);
   set('c_agente',       state.c_agente);
@@ -1020,6 +1031,17 @@ function n(id) { return parseFloat(document.getElementById(id)?.value) || 0; }
 // para preservar seus resultados (diff zero). 'real' reproduz o motor anterior.
 function getRegime() { return document.getElementById('regime')?.value || 'presumido'; }
 
+// Modal do transporte internacional: 'maritimo' (padrão/histórico) | 'aereo'.
+// AFRMM é tributo SÓ do modal marítimo → no aéreo = 0 em todos os pontos (afrmmDe).
+function getModal() {
+  return document.getElementById('modal')?.value === 'aereo' ? 'aereo' : 'maritimo';
+}
+// AFRMM sobre um frete em R$: marítimo = 8% × frete R$ + R$20 fixo; aéreo = 0.
+// Fonte única para updateAFRMM (campo c_afrmm → totalCF), calcItem (afrmmItem) e calcAll (t.afrmm).
+function afrmmDe(freteRS) {
+  return getModal() === 'aereo' ? 0 : 0.08 * freteRS + 20;
+}
+
 // Tipo de venda: 'interestadual' (padrão/histórico) | 'interna' (venda dentro de MG).
 // Muda só o ICMS efetivo (que entra no custo/margem e na BC de PIS/COFINS) e o DIFAL:
 //   interestadual → destacado 4%,  efetivo = aliq.reg_espec_inter (1,5%); DIFAL se cliente sem IE
@@ -1044,6 +1066,13 @@ function aplicarRotulosTipoVenda() {
   const r = icmsRotulos();
   const set = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
   set('hdr_tipo_venda', r.nome);
+  const aereo = getModal() === 'aereo';
+  set('hdr_modal', aereo ? ' | Modal Aéreo' : '');
+  set('modal_note', aereo ? 'Aéreo: sem AFRMM' : 'AFRMM aplicado (só marítimo)');
+  set('c_afrmm_note', aereo ? 'AFRMM não se aplica (modal aéreo)'
+                            : 'Auto: (frete R$ × 8%) + R$20 fixo — planilha CALCULO GERAL');
+  const afEl = document.getElementById('c_afrmm');
+  if (afEl) afEl.disabled = aereo;
   set('tipo_venda_note', `ICMS destacado ${r.dest} | efetivo ${r.ef}`);
   document.querySelectorAll('.icms-dest-pct').forEach(e => e.textContent = r.dest);
   document.querySelectorAll('.icms-ef-pct').forEach(e => e.textContent = r.ef);
@@ -1134,7 +1163,7 @@ function updateAFRMM() {
   if (totalContainers === 0) totalContainers = 1; // padrão de exibição
 
   const freteRS = n('frete_total') * totalContainers * n('dolar');
-  document.getElementById('c_afrmm').value = (freteRS * 0.08 + 20).toFixed(2);
+  document.getElementById('c_afrmm').value = afrmmDe(freteRS).toFixed(2);   // aéreo → 0.00
 
   const difEl = document.getElementById('c_difrete');
   if (difEl && document.activeElement !== difEl) {
@@ -1190,9 +1219,9 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   const bcIcms  = totalValAdu + siscomexRat;
   const icmsImp = bcIcms * aliq.icms_inter;      // não é por dentro
 
-  // 11. AFRMM = 8% × frete R$ do item + R$20 fixo por item
+  // 11. AFRMM = 8% × frete R$ do item + R$20 fixo por item (SÓ marítimo; aéreo = 0)
   //     Planilha: =(frete_RS)*J27+20
-  const afrmmItem   = 0.08 * freteRS + 20;
+  const afrmmItem   = afrmmDe(freteRS);
 
   // Custos fixos por container; Despachante/Siscomex rateados por FOB; Dif.Frete 2,0% do frete do item
   const despRat      = n('c_despachante') * prop;
@@ -1458,7 +1487,7 @@ function calcAll() {
       tItens.push({ ncm: (document.getElementById('ncm_' + id)?.value || '').trim(),
                     cifRS: r.cifRS, ii: r.ii, ipi: r.ipi, pisImp: r.pisImp,
                     cofImp: r.cofImp, icmsImp: r.icmsImp });
-      t.afrmm       += 0.08 * freteRSi + 20;    // 8% do frete R$ do item + R$20 fixo
+      t.afrmm       += afrmmDe(freteRSi);       // 8% do frete R$ do item + R$20 (aéreo = 0)
       t.difFrete    += freteRSi * 0.025;        // 2,5% do frete R$ do item
       t.siscomex    += cSisc * r.prop;          // rateio por FOB
       t.despachante += cDesp * r.prop;          // rateio por FOB
