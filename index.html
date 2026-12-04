@@ -150,10 +150,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .cot-footer{border-top:1px solid var(--border);padding-top:14px;color:var(--cinza-med);font-size:12px;line-height:1.7;margin-top:24px}
 .cot-custos{margin-top:22px}
 .cot-anexo{margin-top:28px}
+.cot-anexo-tit{display:flex;justify-content:space-between;align-items:baseline}
+.cot-anexo-reg{font-size:12px;font-weight:600;color:var(--cinza-med)}
+.cot-rf-corpo{margin-bottom:6px}
 .cot-custos .cot-table td:last-child{text-align:right;white-space:nowrap}
-.cot-table .cot-row-info td{color:var(--cinza-med);font-style:italic}
-.cot-table .cot-credit td{color:#2E7D32}
-.cot-table .cot-sub td{font-weight:700}
 .cot-footer p:last-child{text-align:center;font-style:italic;margin-top:6px}
 @media(max-width:900px){
   .g4,.g5{grid-template-columns:1fr 1fr}
@@ -438,7 +438,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <input type="checkbox" id="cot_custos_imp">
         <span>Incluir custos de importação na cotação</span>
       </label>
-      <span class="note">Adiciona o bloco "Custos de Importação" e o "Resumo por NCM" (nunca inclui venda, margem ou lucro)</span>
+      <span class="note">Adiciona ao final, em página própria, o "Anexo — Resumo Fiscal" (importação, venda, lucro e margem) e o "Resumo por NCM"</span>
     </div>
   </div>
 </div>
@@ -1541,18 +1541,17 @@ function importacaoCreditos(t) {
 // Espelho do "5 — Resumo Fiscal" do painel (npRenderResumoFiscal): mesmo layout,
 // labels e ordem. SÓ RENDERIZAÇÃO — consome os totais já acumulados no calcAll,
 // não recalcula nada. t === null → some da tela (sem itens ou trava de container).
-function renderResumoFiscal(t) {
-  const el = document.getElementById('rf-calc');
-  if (!el) return;
-  if (!t) { el.innerHTML = ''; return; }
-
+// Corpo do Resumo Fiscal (seções Importação / Venda / Resultado) — FONTE ÚNICA, usada pelo
+// card da tela (renderResumoFiscal) e pelo anexo da cotação (cotacaoCustosHtml). Só
+// renderização a partir do t acumulado no calcAll; não recalcula nada.
+function resumoFiscalCorpo(t) {
   const R = v => 'R$ '  + fmt(v || 0);
   const U = v => 'USD ' + fmt(v || 0);
   const P = v => fmtPct(v || 0);
 
   // Créditos recuperáveis SÓ no Lucro Real. No Presumido, PIS/COFINS/IPI de importação
   // ficam no custo (não creditam) → créditos = 0 e custo bruto = custo final.
-  const { presumido, credPIS, credCOF, credIPI, custoBruto } = importacaoCreditos(t);
+  const { credPIS, credCOF, credIPI, custoBruto } = importacaoCreditos(t);
 
   const irTotal     = t.ir + t.irAdic;
   const totImpVenda = t.icmsEf + t.pisV + t.cofV + t.csll + irTotal + t.com;
@@ -1563,13 +1562,7 @@ function renderResumoFiscal(t) {
   const sep  = '<div class="rf-sep"></div>';
   const titl = x => `<div class="rf-group-title">${x}</div>`;
 
-  el.innerHTML = `
-    <div class="card">
-      <div class="card-hd tq" style="display:flex;justify-content:space-between;align-items:center">
-        <span>📊 Resumo Fiscal</span>
-        <span style="font-size:12px;font-weight:600">${presumido ? 'Lucro Presumido' : 'Lucro Real'}</span>
-      </div>
-      <div class="card-bd">
+  return `
         ${titl('Importação')}
         ${row('CIF Total USD',     U(t.cifUSD))}
         ${row('CIF Total R$',      R(t.cifBRL))}
@@ -1613,7 +1606,22 @@ function renderResumoFiscal(t) {
         ${sep}
         ${row('Lucro R$',  R(t.lucro),  'rf-bold ' + sinalCls)}
         ${row('Margem %',  P(t.margem), 'rf-bold ' + sinalCls)}
+`;
+}
+
+function renderResumoFiscal(t) {
+  const el = document.getElementById('rf-calc');
+  if (!el) return;
+  if (!t) { el.innerHTML = ''; return; }
+  const presumido = getRegime() === 'presumido';
+
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-hd tq" style="display:flex;justify-content:space-between;align-items:center">
+        <span>📊 Resumo Fiscal</span>
+        <span style="font-size:12px;font-weight:600">${presumido ? 'Lucro Presumido' : 'Lucro Real'}</span>
       </div>
+      <div class="card-bd">${resumoFiscalCorpo(t)}      </div>
     </div>`;
 }
 
@@ -2326,55 +2334,32 @@ function showCotacao() {
       <textarea class="cot-ta" rows="2" placeholder="Ex.: 30% antecipado, 70% contra embarque"></textarea>
       <label class="cot-lbl">Observações</label>
       <textarea class="cot-ta" rows="3" placeholder="Observações adicionais..."></textarea>
-    </div>${custosHtml}
+    </div>
     <div class="cot-footer">
       <p>* Câmbio: USD 1 = R$ ${fmt(dolar)} (${dataFmt}). Frete internacional de referência: USD ${fmt(freteT, 0)}.</p>
       <p style="text-align:center">www.pilarimports.com.br</p>
-    </div>`;
+    </div>${custosHtml}`;
 
   document.getElementById('calc-sec').style.display = 'none';
   document.getElementById('cotacao-sec').style.display = 'block';
   window.scrollTo(0, 0);
 }
 
-// Bloco "Custos de Importação" + "Resumo por NCM" da cotação. Usa os MESMOS totais do
-// Resumo Fiscal (_fiscalAtual, gravado pelo calcAll) — só a seção IMPORTAÇÃO. NUNCA
-// inclui a seção Venda (ICMS efetivo, PIS/COFINS venda, CSLL, IR, comissão), lucro ou margem.
+// Anexo "ANEXO — RESUMO FISCAL" da cotação (checkbox #cot_custos_imp): réplica COMPLETA do
+// Resumo Fiscal da tela (Importação, Venda, Resultado — mesmo resumoFiscalCorpo sobre o mesmo
+// t do calcAll, via _fiscalAtual) + "Resumo por NCM". Vai no FINAL, em página própria.
 function cotacaoCustosHtml() {
   calcAll();                                   // garante _fiscalAtual em dia com a tela
   const f = _fiscalAtual;
   if (!f) return '';
   const t = f.t;
-  const { credPIS, credCOF, credIPI, custoBruto } = importacaoCreditos(t);
-  const R = v => 'R$ ' + fmt(v || 0);
-  const tr = (lbl, val, cls = '') => `<tr class="${cls}"><td>${lbl}</td><td>${val}</td></tr>`;
+  const presumido = getRegime() === 'presumido';
 
-  const custos = `
-    <div class="cot-bloco cot-custos">
-      <div class="cot-sec-title">CUSTOS DE IMPORTAÇÃO (TOTAIS DO PROCESSO)</div>
-      <table class="cot-table"><thead><tr><th>Descrição</th><th style="text-align:right">Valor</th></tr></thead><tbody>
-        ${tr('CIF Total USD', 'USD ' + fmt(t.cifUSD || 0))}
-        ${tr('CIF Total R$', R(t.cifBRL))}
-        ${tr('II', R(t.ii))}
-        ${tr('IPI Importação', R(t.ipi))}
-        ${tr('PIS Importação', R(t.pisImp))}
-        ${tr('COFINS Importação', R(t.cofImp))}
-        ${tr('ICMS Importação (informativo, fora do custo)', R(t.icmsImp), 'cot-row-info')}
-        ${tr('AFRMM', R(t.afrmm))}
-        ${tr('Siscomex', R(t.siscomex))}
-        ${tr('Dif. Frete Intl', R(t.difFrete))}
-        ${tr('Despachante', R(t.despachante))}
-        ${tr('Agente de Cargas', R(t.agente))}
-        ${tr('Armazenagem Porto', R(t.armazenagem))}
-        ${tr('Capatazia', R(t.capatazia))}
-        ${tr('Operador Logístico', R(t.oplog))}
-        ${tr('Frete Rodoviário', R(t.frod))}
-        ${tr('Custo Bruto Total', R(custoBruto), 'cot-sub')}
-        ${tr('Crédito PIS', '− ' + R(credPIS), 'cot-credit')}
-        ${tr('Crédito COFINS', '− ' + R(credCOF), 'cot-credit')}
-        ${tr('Crédito IPI', '− ' + R(credIPI), 'cot-credit')}
-        <tr class="tot-row"><td>Custo Final</td><td>${R(t.custoFinal)}</td></tr>
-      </tbody></table>
+  const resumo = `
+    <div class="cot-bloco cot-custos cot-rf">
+      <div class="cot-title cot-anexo-tit">ANEXO — RESUMO FISCAL
+        <span class="cot-anexo-reg">${presumido ? 'Lucro Presumido' : 'Lucro Real'} · Venda ${icmsRotulos().nome}</span></div>
+      <div class="cot-rf-corpo">${resumoFiscalCorpo(t)}</div>
     </div>`;
 
   // Resumo por NCM: agrupa os itens pelo NCM (ordem da 1ª ocorrência) e soma a importação.
@@ -2409,7 +2394,7 @@ function cotacaoCustosHtml() {
       <p class="cot-nota">* Total Impostos inclui o ICMS Importação (informativo — não compõe o Custo Final).</p>
     </div>`;
   // Anexo: no PDF/impressão começa em página nova (não parte a proposta comercial).
-  return `<div class="cot-anexo">${custos}${porNcm}</div>`;
+  return `<div class="cot-anexo">${resumo}${porNcm}</div>`;
 }
 
 // Quebras de página do anexo de custos no PDF. O pagebreak do html2pdf mede a página em
@@ -2420,7 +2405,7 @@ function cotacaoCustosHtml() {
 function _pdfQuebrasAnexo(wrap) {
   const pageH = Math.floor(wrap.getBoundingClientRect().width * (297 - 20) / (210 - 20)) - 2;
   if (!(pageH > 0)) return;
-  wrap.querySelectorAll('.cot-sec-title, tbody tr, .cot-nota').forEach(el => {
+  wrap.querySelectorAll('.cot-anexo-tit, .rf-group-title, .rf-row, .rf-sep, .cot-sec-title, tbody tr, .cot-nota').forEach(el => {
     const base = wrap.getBoundingClientRect().top;
     const r = el.getBoundingClientRect();
     const top = r.top - base;
@@ -2428,6 +2413,8 @@ function _pdfQuebrasAnexo(wrap) {
     if (el.classList.contains('cot-sec-title')) {     // título não fica órfão no pé da página
       const tr1 = el.nextElementSibling?.querySelector('tbody tr');
       if (tr1) bot = tr1.getBoundingClientRect().bottom - base;
+    } else if (el.classList.contains('rf-group-title') && el.nextElementSibling) {
+      bot = el.nextElementSibling.getBoundingClientRect().bottom - base;   // grupo + 1ª linha
     }
     const pag = Math.floor(top / pageH);
     if (bot <= (pag + 1) * pageH || top <= pag * pageH + 1) return;   // cabe (ou já está no topo)

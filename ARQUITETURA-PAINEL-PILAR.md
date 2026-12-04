@@ -668,37 +668,42 @@ serializações do atributo `style`) p/ valores tipo `USD 11.687,86` não quebra
 (d) restringe `pageBreakInside:avoid` a `tr`/`.cot-hdr`/`.cot-nota` (não à tabela nem ao
 `.cot-footer`), deixando o rodapé fluir na mesma página quando couber.
 
-**Cotação — custos de importação (opcional):** checkbox `#cot_custos_imp` ("Incluir custos
+**Cotação — anexo "Resumo Fiscal" (opcional):** checkbox `#cot_custos_imp` ("Incluir custos
 de importação na cotação") no card "Configuração da Cotação"; **default desligado** →
 cotação (tela e PDF) byte-idêntica à anterior. Persistido em `getSimState().cot_custos_imp`
-(bool); sim legada sem o campo → desligado. Ligado, `showCotacao()` injeta
-`cotacaoCustosHtml()` (um `div.cot-anexo`) entre os campos livres e o `.cot-footer`, com:
-- **"Custos de Importação (totais do processo)"** — as linhas da seção *Importação* do
-  Resumo Fiscal (CIF USD/R$, II, IPI, PIS/COFINS Imp, ICMS Imp informativo, AFRMM,
-  Siscomex, Dif. Frete, despachante, agente, armazenagem, capatazia, oplog, frete rodo,
-  Custo Bruto, créditos PIS/COFINS/IPI, Custo Final). **Mesmos números:** o `calcAll` grava
-  `_fiscalAtual = { t, itens }` (o `t` que alimenta o `renderResumoFiscal` + importação por
-  item com o NCM) e a cotação lê dali; créditos/custo bruto vêm de `importacaoCreditos(t)`,
-  helper compartilhado com o `renderResumoFiscal` (créditos = 0 no Presumido).
+(bool); sim legada sem o campo → desligado. Ligado, `showCotacao()` acrescenta
+`cotacaoCustosHtml()` (um `div.cot-anexo`) no **FINAL** do documento (depois do
+`.cot-footer`), com:
+- **"ANEXO — RESUMO FISCAL"** (título + "Lucro Real/Presumido · Venda <tipo>") e a **réplica
+  completa** do Resumo Fiscal da tela — Importação, Venda (NF Total, ICMS Efetivo, PIS/COFINS
+  Venda, CSLL, IR, Comissão, Total Impostos Venda) e Resultado (Receita, Custo Final, DIFAL
+  quando > 0, Lucro R$, Margem %). **Mesmos números e mesmo HTML:** o corpo das 3 seções é
+  gerado por `resumoFiscalCorpo(t)`, fonte única usada também pelo `renderResumoFiscal`
+  (card da tela, cujo HTML ficou byte-idêntico após a extração), sobre o mesmo `t` que o
+  `calcAll` grava em `_fiscalAtual = { t, itens }`. Créditos/custo bruto via
+  `importacaoCreditos(t)`. **Atenção: o anexo expõe lucro e margem ao cliente** (decisão do
+  usuário, dez/2026 — antes o anexo trazia só a seção Importação).
 - **"Resumo por NCM"** — itens agrupados por `ncm_<id>` (vazio → "Sem NCM"; ordem da 1ª
   ocorrência; "(N itens)" quando agrupa): CIF R$, II, IPI, PIS Imp, COFINS Imp, ICMS Imp e
   Total Impostos (= soma dos 5, **inclui ICMS-imp informativo** — nota no rodapé da tabela).
   Linha TOTAL = totais do bloco acima (soma das linhas bate).
-- **Nunca** entra na cotação a seção Venda (ICMS efetivo, PIS/COFINS venda, CSLL, IR,
-  comissão), lucro ou margem — ligado ou desligado.
 - **PDF:** com anexo, `gerarPdfCotacao` tira o `.cot-anexo` do clone e gera um PDF em
   **duas partes** (`from(clone).toPdf()` → `pdf.addPage()` → `from(anexoWrap)`), o anexo
-  começando em página nova, também a 1020px. As quebras do anexo são feitas por
-  `_pdfQuebrasAnexo` (espaçadores antes de título/linha/nota que cruzariam a borda) com o
+  começando em página nova, também a 1020px (proposta inteira na pág. 1). As quebras do
+  anexo são feitas por `_pdfQuebrasAnexo` (espaçadores antes de título do anexo, título de
+  grupo + 1ª linha, `.rf-row`/`.rf-sep`, linha de tabela e nota que cruzariam a borda) com o
   pagebreak do html2pdf desligado nessa parte. Motivo: o html2pdf mede a página em px de
   tela (277mm ≈ 1047px), mas a cotação é renderizada a 1020px e reduzida a 190mm (página
   real ≈ 1487px) — as quebras dele caem a ~70% da folha. **Pendência conhecida (anterior,
   não tocada):** a parte da proposta segue com o pagebreak do html2pdf; com muitos itens
   (~14 + opção a prazo) surge um vão no meio da tabela e uma 2ª página quase vazia.
   Impressão (`window.print`): `@media print .cot-anexo{break-before:page}`.
-- Validação: jsdom com OFF = diff zero (tela, clone do PDF, Resumo Fiscal, estado) em 8
-  cenários; ON: as 21 linhas do bloco = Resumo Fiscal, soma por NCM = TOTAL = bloco, sem
-  termos de venda; PDF real (Chrome headless + pdf.js) com 3 e 14 NCMs.
+- Validação: jsdom em 16 cenários (Real/Presumido × prazo × Interestadual/Interna, DIFAL,
+  item com margem negativa): OFF = diff zero (tela, clone do PDF, card do Resumo Fiscal,
+  estado); ON: proposta (tudo antes do anexo) = cotação OFF, anexo depois do rodapé, grupos e
+  linhas do anexo = card da tela (classe + texto), soma por NCM = TOTAL = Importação. PDF
+  real (Chrome headless + pdf.js): 4 itens → 2 págs; 14 NCMs → anexo em 2 págs, tabela NCM
+  quebrando entre linhas (o cabeçalho da tabela não se repete na continuação).
 
 ---
 
