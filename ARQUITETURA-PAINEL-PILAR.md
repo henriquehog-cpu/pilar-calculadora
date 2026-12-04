@@ -614,8 +614,9 @@ motor do processo (`calc.js`/`calc-processo.js`) — ver §5.**
   (usado por `setAliq`, `selectProd`, `cadAliqLive` e pelo `aplicarRotulosTipoVenda`, que
   re-renderiza os chips já exibidos a cada `calcAll` — logo, na troca do select). II/IPI/
   PIS imp/COFINS imp não mudam; os de ICMS seguem o tipo: interestadual → "ICMS inter"
-  (`a.icms_inter`, 4%) + "Reg.Espec" (1,5%); interna → "ICMS intra" **18%**
-  (`ICMS_DEST_INTERNA_MG`) + "Reg.Espec" **14%** (`icmsEfRate`, o mesmo número do motor).
+  (`a.icms_inter`, 4%) + "Reg.Espec" (1,5%); interna → "ICMS intra" = **`a.icms_intra`
+  do item** (campo "ICMS Intra %" do cadastro; 18% por padrão — só exibição, o motor não usa)
+  + "Reg.Espec" **14%** (`icmsEfRate`, efetivo interno global, o mesmo número do motor).
   Chip vazio (produto não encontrado) continua vazio.
 - **Não chega ao painel:** `calc.js`/`calc-processo.js`/`npCalcResultado` seguem só
   interestadual.

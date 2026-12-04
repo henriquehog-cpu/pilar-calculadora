@@ -2144,13 +2144,14 @@ function cadAliqLive(id) {
 
 // Chips de alíquota do item (aliq_<id>). Fonte única (setAliq/selectProd/cadAliqLive e a
 // troca do Tipo de venda). Os chips de ICMS seguem o tipo de venda — os MESMOS números que
-// o motor usa (icmsEfRate): interestadual → "ICMS inter" (a.icms_inter) + "Reg.Espec"
-// (a.reg_espec_inter); interna MG → "ICMS intra" 18% (destacado) + "Reg.Espec" 14% (efetivo).
+// interestadual → "ICMS inter" (a.icms_inter) + "Reg.Espec" (a.reg_espec_inter);
+// interna MG → "ICMS intra" = a.icms_intra DO ITEM (destacado; 18% por padrão, o que vier do
+// cadastro) + "Reg.Espec" = efetivo interno 14% global (icmsEfRate — o número do motor).
 function renderAliqTags(id) {
   const a = itemAliq[id], el = document.getElementById('aliq_' + id);
   if (!a || !el) return;
   const icms = getTipoVenda() === 'interna'
-    ? [['ICMS intra', fmtPct(ICMS_DEST_INTERNA_MG)], ['Reg.Espec', fmtPct(icmsEfRate(a))]]
+    ? [['ICMS intra', fmtPct(a.icms_intra)],         ['Reg.Espec', fmtPct(icmsEfRate(a))]]
     : [['ICMS inter', fmtPct(a.icms_inter)],         ['Reg.Espec', fmtPct(icmsEfRate(a))]];
   el.innerHTML = [
     ['II', fmtPct(a.ii)], ['IPI', fmtPct(a.ipi)],
