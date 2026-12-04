@@ -9,7 +9,8 @@
 ## 1. VISÃO GERAL
 
 Sistema web da PILAR Imports para precificação e gestão operacional de importações
-(regime Lucro Presumido ou Real · MG · venda interestadual). Roda num VPS (Ubuntu, nginx + PM2 em
+(regime Lucro Presumido ou Real · MG · venda interestadual; a Calculadora também simula
+venda interna MG). Roda num VPS (Ubuntu, nginx + PM2 em
 `/opt/pilar-calculadora`), servido pelo próprio proxy Node em `:8080` (`PORT`).
 
 ### Arquivos principais
@@ -584,6 +585,38 @@ presumida 44.482,15, IRPJ 6.672,32, CSLL 4.003,39, adicional 0 — batem. Real c
 diff zero (só ramos guardados por `regime==='presumido'`). **Fase 2 levou o regime ao
 motor do processo (`calc.js`/`calc-processo.js`) — ver §5.**
 
+**Tipo de venda (Interestadual | Interna MG) — só na Calculadora (`index.html`):** select
+`#tipo_venda` no card "Informações do Processo" (ao lado do Regime), valores
+`'interestadual'` (padrão) | `'interna'`, lido por `getTipoVenda()`. Persistido em
+`getSimState().tipo_venda`; sim legada sem o campo → `'interestadual'` no `applySimState`
+(diff zero). O tipo muda **só o ICMS efetivo e o DIFAL**:
+
+| Tipo | ICMS destacado NF | ICMS efetivo (custo/margem) | DIFAL |
+|---|---|---|---|
+| Interestadual | 4% | `aliq.reg_espec_inter` (1,5%) | `difalRateAtual()` se cliente sem IE (como antes) |
+| Interna MG | 18% | **14%** fixo (`ICMS_EF_INTERNA_MG`) | **0** sempre (mesmo com cliente sem IE) |
+
+- No `calcItem`, os dois pontos que calculavam `pv × aliq.reg_espec_inter` (loop iterativo do
+  PV e cálculo final) usam `pv × icmsEfRate(aliq)`; `icmsEfRate` devolve 0,14 na interna e
+  `aliq.reg_espec_inter` na interestadual (idêntico ao anterior). `difalRateAtual()` devolve
+  0 na interna antes de olhar o checkbox.
+- A **BC de PIS/COFINS de venda continua `PV − IPI − icmsEf`** (ICMS *efetivo*, como antes)
+  — na interna passa a usar os 14%. Se o contador pedir base pelo destacado, é ajuste à parte.
+- Como o ICMS efetivo entra no `o24` (custo antes da nota), na interna o lucro cai a PV fixo
+  e o PV sobe para bater a mesma margem alvo (o loop iterativo absorve).
+- Apresentação: `aplicarRotulosTipoVenda()` (chamada no início do `calcAll`) atualiza o
+  cabeçalho (`#hdr_tipo_venda`: "Venda Interestadual"/"Venda Interna MG"), a nota do select,
+  o badge "ICMS destacado em NF / ICMS efetivo recolhido" de cada item (`.icms-dest-pct`/
+  `.icms-ef-pct`, via `icmsRotulos()`) e mostra o aviso `#difal_interna_mg_note` ("DIFAL não
+  se aplica") na interna. A linha do Resumo Fiscal vira "ICMS Efetivo (14%)" / "(1,5%)". A
+  cotação/PDF não mostra ICMS — os valores em R$ recalculam pelo PV novo.
+- **Não chega ao painel:** `calc.js`/`calc-processo.js`/`npCalcResultado` seguem só
+  interestadual.
+- Validação jsdom (8 cenários: Real/Presumido × DIFAL on/off × PV manual on/off): sim
+  antiga e sim "interestadual" com **diff zero** em todos os `r_*`/`s_*`, PV, margem,
+  cotação e estado salvo. Interna, PV fixo R$100: ICMS efetivo R$14,00 (inter: R$1,50),
+  DIFAL 0 (inter, sem IE a 18%: taxa 17,07%); margem alvo 20% → PV R$106,31 (inter: R$87,89).
+
 **Resumo Fiscal consolidado (`renderResumoFiscal`, container `#rf-calc`):** card abaixo
 do "Resumo Geral do Processo", espelho do **"5 — Resumo Fiscal" do painel**
 (`npRenderResumoFiscal`) — mesmo layout/labels/ordem, mesmas classes `.rf-*` (copiadas do
@@ -593,7 +626,7 @@ Importação (CIF USD/R$, II, IPI, PIS, COFINS, **ICMS-imp informativo** — lin
 extra em relação ao painel, explicitamente marcada "fora do custo" — AFRMM, Siscomex,
 Dif. Frete, despachante, agente, armazenagem, capatazia, oplog, frete rodoviário →
 Custo Bruto Total − créditos PIS/COFINS/IPI → Custo Final), Venda (NF Total, ICMS efetivo
-1,5%, PIS, COFINS, CSLL, IR = `ir+irAdic`, Comissão → Total Impostos Venda) e Resultado
+1,5% ou 14% conforme o tipo de venda, PIS, COFINS, CSLL, IR = `ir+irAdic`, Comissão → Total Impostos Venda) e Resultado
 (Receita, Custo Final, DIFAL quando > 0, Lucro, Margem).
 - Os totais são acumulados no loop de `calcAll` a partir do `r` de cada item. Onde o `r`
   traz valor **unitário** (`icmsEf`, `pisV`, `cofV`, `com`), soma-se `× qtd` — mesmo

@@ -238,7 +238,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
 <div class="header">
   <img src="/logo_pilar.png" style="height:50px">
-  <h1>Calculadora de Importação — Lucro Real | MG | Venda Interestadual</h1>
+  <h1>Calculadora de Importação — Lucro Real | MG | Venda <span id="hdr_tipo_venda">Interestadual</span></h1>
   <a href="./painel.html" style="margin-left:auto;color:rgba(255,255,255,.75);font-size:13px;text-decoration:none">Painel Operacional →</a>
 </div>
 
@@ -284,6 +284,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <span class="note">Presumido não credita importação; IRPJ/CSLL sobre base presumida</span>
       </div>
       <div class="field">
+        <label>Tipo de venda</label>
+        <select id="tipo_venda" onchange="calcAll()">
+          <option value="interestadual">Interestadual</option>
+          <option value="interna">Interna MG</option>
+        </select>
+        <span class="note" id="tipo_venda_note">ICMS destacado 4% | efetivo 1,5%</span>
+      </div>
+      <div class="field">
         <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
           <input type="checkbox" id="difal_sem_ie" onchange="difalToggle();calcAll()">
           <span>Cliente sem inscrição estadual</span>
@@ -292,6 +300,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
           <label style="font-size:11px;color:var(--cinza-med)">Alíquota interna destino (%)</label>
           <input type="number" id="difal_interna" value="18" step="0.5" min="0" max="99" oninput="calcAll()">
         </div>
+        <span class="note" id="difal_interna_mg_note" style="display:none">Venda interna MG: DIFAL não se aplica (= 0)</span>
       </div>
     </div>
   </div>
@@ -610,6 +619,7 @@ function getSimState() {
     n_containers:  n('n_containers'),
     comissao:      n('comissao'),
     regime:        getRegime(),
+    tipo_venda:    getTipoVenda(),
     c_siscomex:    n('c_siscomex'),
     c_despachante: n('c_despachante'),
     c_agente:      n('c_agente'),
@@ -649,6 +659,8 @@ function applySimState(state) {
   // Regime: sim legada (sem o campo) → 'real' para reproduzir o resultado original
   // (o motor anterior creditava importação e apurava IRPJ/CSLL sobre lucro efetivo).
   set('regime',         state.regime || 'real');
+  // Tipo de venda: sim legada (sem o campo) → 'interestadual' (comportamento anterior, diff zero).
+  set('tipo_venda',     state.tipo_venda === 'interna' ? 'interna' : 'interestadual');
   set('c_siscomex',     state.c_siscomex);
   set('c_despachante',  state.c_despachante);
   set('c_agente',       state.c_agente);
@@ -994,6 +1006,37 @@ function n(id) { return parseFloat(document.getElementById(id)?.value) || 0; }
 // para preservar seus resultados (diff zero). 'real' reproduz o motor anterior.
 function getRegime() { return document.getElementById('regime')?.value || 'presumido'; }
 
+// Tipo de venda: 'interestadual' (padrão/histórico) | 'interna' (venda dentro de MG).
+// Muda só o ICMS efetivo (que entra no custo/margem e na BC de PIS/COFINS) e o DIFAL:
+//   interestadual → destacado 4%,  efetivo = aliq.reg_espec_inter (1,5%); DIFAL se cliente sem IE
+//   interna MG    → destacado 18%, efetivo 14% (ICMS_EF_INTERNA_MG);       DIFAL = 0 sempre
+const ICMS_EF_INTERNA_MG   = 0.14;
+const ICMS_DEST_INTERNA_MG = 0.18;
+function getTipoVenda() {
+  return document.getElementById('tipo_venda')?.value === 'interna' ? 'interna' : 'interestadual';
+}
+// Alíquota do ICMS efetivo por unidade de PV, conforme o tipo de venda.
+function icmsEfRate(aliq) {
+  return getTipoVenda() === 'interna' ? ICMS_EF_INTERNA_MG : aliq.reg_espec_inter;
+}
+// Rótulos de ICMS por tipo (apresentação): { dest:'4%', ef:'1,5%', nome:'Interestadual' }
+function icmsRotulos() {
+  return getTipoVenda() === 'interna'
+    ? { dest: '18%', ef: '14%',  nome: 'Interna MG' }
+    : { dest: '4%',  ef: '1,5%', nome: 'Interestadual' };
+}
+// Sincroniza cabeçalho, nota do seletor, badges dos itens e aviso de DIFAL com o tipo.
+function aplicarRotulosTipoVenda() {
+  const r = icmsRotulos();
+  const set = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
+  set('hdr_tipo_venda', r.nome);
+  set('tipo_venda_note', `ICMS destacado ${r.dest} | efetivo ${r.ef}`);
+  document.querySelectorAll('.icms-dest-pct').forEach(e => e.textContent = r.dest);
+  document.querySelectorAll('.icms-ef-pct').forEach(e => e.textContent = r.ef);
+  const nota = document.getElementById('difal_interna_mg_note');
+  if (nota) nota.style.display = getTipoVenda() === 'interna' ? 'block' : 'none';
+}
+
 function fmt(v, decimals = 2) {
   if (!isFinite(v) || isNaN(v)) return '—';
   return v.toLocaleString('pt-BR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
@@ -1183,7 +1226,7 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
     for (let _i = 0; _i < 300; _i++) {
       const _com    = pv * comissaoPct;
       const _ipiV   = pv * aliq.ipi / (1 + aliq.ipi);
-      const _icmsEf = pv * aliq.reg_espec_inter;             // [A] BC usa icmsEf (1,5%)
+      const _icmsEf = pv * icmsEfRate(aliq);                 // [A] BC usa icmsEf (1,5% inter | 14% interna MG)
       const _bcV    = Math.max(0, pv - _ipiV - _icmsEf);    // [A] BC = PV − IPI − icmsEf
       const _pisV   = _bcV * aliq.pis_venda;
       const _cofV   = _bcV * aliq.cof_venda;
@@ -1208,8 +1251,8 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   // ── Impostos finais calculados com PV convergido ──────────────────────────
   const com     = pv * comissaoPct;
   const ipiV    = pv * aliq.ipi / (1 + aliq.ipi);            // IPI venda
-  const icmsEf  = pv * aliq.reg_espec_inter;                  // ICMS efetivo 1,5%
-  // [A] BC PIS/COFINS = PV − IPI − icmsEf (1,5%), espelho de O27 da planilha
+  const icmsEf  = pv * icmsEfRate(aliq);                      // ICMS efetivo (1,5% inter | 14% interna MG)
+  // [A] BC PIS/COFINS = PV − IPI − icmsEf (efetivo), espelho de O27 da planilha
   const bcVenda = Math.max(0, pv - ipiV - icmsEf);
   const pisV    = bcVenda * aliq.pis_venda;
   const cofV    = bcVenda * aliq.cof_venda;
@@ -1269,6 +1312,7 @@ function defaultAliq() {
 // pois DIFAL = base×(interna−inter) e base = venda/(1−interna) ⇒ DIFAL = venda×difalRate.
 // interestadual FIXA 4%. Sem o checkbox → 0 → resultado idêntico ao de hoje.
 function difalRateAtual() {
+  if (getTipoVenda() === 'interna') return 0;       // venda interna MG: mesmo estado, sem DIFAL
   const chk = document.getElementById('difal_sem_ie');
   if (!chk || !chk.checked) return 0;
   const interna = (parseFloat(document.getElementById('difal_interna')?.value) || 0) / 100;
@@ -1327,6 +1371,7 @@ function onContainersChange() {
 }
 
 function calcAll() {
+  aplicarRotulosTipoVenda();
   updateAFRMM();    // recalcula quando containers ou dólar mudam
   updateDifFrete(); // idem
   const cf  = totalCF();
@@ -1513,7 +1558,7 @@ function renderResumoFiscal(t) {
 
         ${titl('Venda')}
         ${row('NF Total R$',          R(t.nfTotal))}
-        ${row('ICMS Efetivo (1,5%)',  R(t.icmsEf))}
+        ${row('ICMS Efetivo (' + icmsRotulos().ef + ')',  R(t.icmsEf))}
         ${row('PIS Venda',            R(t.pisV))}
         ${row('COFINS Venda',         R(t.cofV))}
         ${row('CSLL',                 R(t.csll))}
@@ -1736,7 +1781,7 @@ function itemHTML(id) {
             <tr><td>IR Adicional (10%)</td><td id="r_ira_${id}">—</td></tr>
           </table>
           <div class="icms-badge">
-            ICMS destacado em NF: <strong>4%</strong> &nbsp;|&nbsp; ICMS efetivo recolhido (Reg. Espec. MG): <strong>1,5%</strong>
+            ICMS destacado em NF: <strong class="icms-dest-pct">${icmsRotulos().dest}</strong> &nbsp;|&nbsp; ICMS efetivo recolhido (Reg. Espec. MG): <strong class="icms-ef-pct">${icmsRotulos().ef}</strong>
           </div>
           <table class="rt" style="margin-top:10px">
             <tr><td>Preço de Venda Unitário (USD)</td><td id="r_pvD_${id}">—</td></tr>
