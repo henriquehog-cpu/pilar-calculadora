@@ -668,26 +668,31 @@ serializações do atributo `style`) p/ valores tipo `USD 11.687,86` não quebra
 (d) restringe `pageBreakInside:avoid` a `tr`/`.cot-hdr`/`.cot-nota` (não à tabela nem ao
 `.cot-footer`), deixando o rodapé fluir na mesma página quando couber.
 
-**Cotação — anexo "Resumo Fiscal" (opcional):** checkbox `#cot_custos_imp` ("Incluir custos
-de importação na cotação") no card "Configuração da Cotação"; **default desligado** →
-cotação (tela e PDF) byte-idêntica à anterior. Persistido em `getSimState().cot_custos_imp`
-(bool); sim legada sem o campo → desligado. Ligado, `showCotacao()` acrescenta
-`cotacaoCustosHtml()` (um `div.cot-anexo`) no **FINAL** do documento (depois do
-`.cot-footer`), com:
+**Cotação — CLIENTE × INTERNO (separados):** a cotação do cliente (tela `#cot-content`,
+botão **"📄 PDF para o Cliente (sem margem)"** → `gerarPdfCotacao(btn)`, arquivo
+`Cotação - <cliente>.pdf`, e `window.print()`) é **só a proposta** — nenhuma linha de venda,
+lucro ou margem; byte-idêntica à de antes da feature de custos (`290c3d4`). O resumo
+fiscal vai SÓ no botão separado **"📄 PDF Interno (Resumo Fiscal)"** (tracejado vermelho,
+aviso "Uso interno — não enviar ao cliente") → `gerarPdfInterno(btn)` =
+`gerarPdfCotacao(btn, { interno: true })`, arquivo **`Cotação INTERNA - <cliente>.pdf`**.
+O anexo é injetado **apenas no clone** do PDF (a tela da cotação nunca o mostra). Não há
+mais checkbox nem campo salvo na simulação (o antigo `cot_custos_imp`, do 69063ec/2210033,
+foi removido; sims que o tenham salvo são ignoradas → cliente limpo). Histórico: 69063ec
+pôs custos de importação na cotação do cliente via checkbox; 2210033 trocou por Resumo
+Fiscal completo (expunha lucro/margem ao cliente); a separação cliente×interno corrigiu isso.
+Conteúdo do anexo interno (`cotacaoCustosHtml()`, um `div.cot-anexo`, no fim do documento):
 - **"ANEXO — RESUMO FISCAL"** (título + "Lucro Real/Presumido · Venda <tipo>") e a **réplica
   completa** do Resumo Fiscal da tela — Importação, Venda (NF Total, ICMS Efetivo, PIS/COFINS
   Venda, CSLL, IR, Comissão, Total Impostos Venda) e Resultado (Receita, Custo Final, DIFAL
   quando > 0, Lucro R$, Margem %). **Mesmos números e mesmo HTML:** o corpo das 3 seções é
   gerado por `resumoFiscalCorpo(t)`, fonte única usada também pelo `renderResumoFiscal`
-  (card da tela, cujo HTML ficou byte-idêntico após a extração), sobre o mesmo `t` que o
-  `calcAll` grava em `_fiscalAtual = { t, itens }`. Créditos/custo bruto via
-  `importacaoCreditos(t)`. **Atenção: o anexo expõe lucro e margem ao cliente** (decisão do
-  usuário, dez/2026 — antes o anexo trazia só a seção Importação).
+  (card da tela), sobre o mesmo `t` que o `calcAll` grava em `_fiscalAtual = { t, itens }`.
+  Créditos/custo bruto via `importacaoCreditos(t)`.
 - **"Resumo por NCM"** — itens agrupados por `ncm_<id>` (vazio → "Sem NCM"; ordem da 1ª
   ocorrência; "(N itens)" quando agrupa): CIF R$, II, IPI, PIS Imp, COFINS Imp, ICMS Imp e
   Total Impostos (= soma dos 5, **inclui ICMS-imp informativo** — nota no rodapé da tabela).
   Linha TOTAL = totais do bloco acima (soma das linhas bate).
-- **PDF:** com anexo, `gerarPdfCotacao` tira o `.cot-anexo` do clone e gera um PDF em
+- **PDF interno:** `gerarPdfCotacao` acrescenta o anexo ao clone, depois o tira e gera um PDF em
   **duas partes** (`from(clone).toPdf()` → `pdf.addPage()` → `from(anexoWrap)`), o anexo
   começando em página nova, também a 1020px (proposta inteira na pág. 1). As quebras do
   anexo são feitas por `_pdfQuebrasAnexo` (espaçadores antes de título do anexo, título de
@@ -697,13 +702,13 @@ cotação (tela e PDF) byte-idêntica à anterior. Persistido em `getSimState().
   real ≈ 1487px) — as quebras dele caem a ~70% da folha. **Pendência conhecida (anterior,
   não tocada):** a parte da proposta segue com o pagebreak do html2pdf; com muitos itens
   (~14 + opção a prazo) surge um vão no meio da tabela e uma 2ª página quase vazia.
-  Impressão (`window.print`): `@media print .cot-anexo{break-before:page}`.
-- Validação: jsdom em 16 cenários (Real/Presumido × prazo × Interestadual/Interna, DIFAL,
-  item com margem negativa): OFF = diff zero (tela, clone do PDF, card do Resumo Fiscal,
-  estado); ON: proposta (tudo antes do anexo) = cotação OFF, anexo depois do rodapé, grupos e
-  linhas do anexo = card da tela (classe + texto), soma por NCM = TOTAL = Importação. PDF
-  real (Chrome headless + pdf.js): 4 itens → 2 págs; 14 NCMs → anexo em 2 págs, tabela NCM
-  quebrando entre linhas (o cabeçalho da tabela não se repete na continuação).
+- Validação (jsdom, 16 cenários: Real/Presumido × prazo × Interestadual/Interna, DIFAL,
+  margem negativa, sims com `cot_custos_imp:true` salvo): **cliente** — tela da cotação,
+  clone do PDF, estado salvo e card do Resumo Fiscal byte-idênticos ao `290c3d4`, sem nenhum
+  termo de venda/lucro/margem (nem na tela após gerar o PDF interno); **interno** — clone
+  byte-idêntico ao PDF com anexo do `2210033`, anexo = card da tela (classe + texto), soma
+  por NCM = TOTAL. PDF real (Chrome + pdf.js): cliente 1 pág.; interno 2 págs (anexo em
+  página própria); com 14 NCMs o anexo ocupa 2 págs, tabela NCM quebrando entre linhas.
 
 ---
 

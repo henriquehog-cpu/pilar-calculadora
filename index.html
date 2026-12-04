@@ -218,7 +218,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   .items-tbl .item-det>td{padding:12px 0 0;margin-top:12px;background:transparent;border-top:1px dashed var(--border)}
 }
 @media print{
-  .cot-anexo{break-before:page;page-break-before:always}
   /* Zera a margem da página: é nela que o Safari/iOS desenha URL, data/hora
      e "Página X de Y". Sem margem, o navegador não tem onde injetá-los. */
   @page{margin:0}
@@ -433,13 +432,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
       <label>Descrição Resumida</label>
       <input type="text" id="cot_descricao" placeholder="Ex.: Coral Fleece e Flanel Fleece · Liso e Estampado · Origem: China">
     </div>
-    <div class="field" style="margin-top:12px">
-      <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-        <input type="checkbox" id="cot_custos_imp">
-        <span>Incluir custos de importação na cotação</span>
-      </label>
-      <span class="note">Adiciona ao final, em página própria, o "Anexo — Resumo Fiscal" (importação, venda, lucro e margem) e o "Resumo por NCM"</span>
-    </div>
   </div>
 </div>
 
@@ -462,6 +454,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
       <button class="btn btn-p" onclick="showCotacao()" style="font-size:15px;padding:12px 36px">
         📄 Gerar Cotação para o Cliente
       </button>
+      <div class="note" style="margin-top:8px">A cotação do cliente sai sem venda, lucro ou margem. O <strong>PDF Interno (Resumo Fiscal)</strong> fica na tela da cotação.</div>
     </div>
   </div>
 </div>
@@ -478,9 +471,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 <div id="cotacao-sec">
   <div class="cot-wrap" id="cot-content"></div>
   <div class="no-print" style="text-align:center;padding:20px;display:flex;justify-content:center;gap:12px">
-    <button class="btn btn-p" onclick="gerarPdfCotacao(this)">📄 Salvar PDF da Cotação</button>
+    <button class="btn btn-p" onclick="gerarPdfCotacao(this)" title="Proposta comercial limpa — sem venda, lucro ou margem">📄 PDF para o Cliente (sem margem)</button>
     <button class="btn btn-s" onclick="window.print()">🖨️ Imprimir (navegador)</button>
     <button class="btn btn-s" onclick="hideCotacao()">← Voltar à Calculadora</button>
+  </div>
+  <div class="no-print" style="text-align:center;padding:0 20px 24px">
+    <button class="btn btn-s" onclick="gerarPdfInterno(this)" style="border:2px dashed #c62828;color:#c62828" title="Proposta + Anexo Resumo Fiscal (lucro e margem) — NÃO enviar ao cliente">📄 PDF Interno (Resumo Fiscal)</button>
+    <div class="note" style="margin-top:6px;color:#c62828">🔒 Uso interno — inclui lucro e margem. Não enviar ao cliente.</div>
   </div>
 </div>
 
@@ -646,7 +643,6 @@ function getSimState() {
     cot_titulo:    document.getElementById('cot_titulo')?.value || '',
     cot_descricao: document.getElementById('cot_descricao')?.value || '',
     cot_acrescimo: n('cot_acrescimo'),
-    cot_custos_imp: document.getElementById('cot_custos_imp')?.checked === true,
     items: itemIds.map(id => ({
       prod:   document.getElementById('prod_'  + id)?.value || '',
       qtd:    n('qtd_'   + id),
@@ -688,8 +684,6 @@ function applySimState(state) {
   set('cot_titulo',     state.cot_titulo);
   set('cot_descricao',  state.cot_descricao);
   set('cot_acrescimo',  state.cot_acrescimo);
-  // Custos de importação na cotação: sim legada (sem o campo) → desligado (cotação de sempre).
-  { const _c = document.getElementById('cot_custos_imp'); if (_c) _c.checked = state.cot_custos_imp === true; }
   window._applyingState = true;
   itemIds.slice().forEach(id => removeItem(id));
   window._applyingState = false;
@@ -2295,9 +2289,6 @@ function showCotacao() {
     ? fmt(n('cot_acrescimo'), 0)
     : fmt(n('cot_acrescimo'), 1);
 
-  // Custos de importação (opcional, checkbox #cot_custos_imp). Desligado → '' (cotação de sempre).
-  const custosHtml = document.getElementById('cot_custos_imp')?.checked ? cotacaoCustosHtml() : '';
-
   let op2Html = '';
   if (acrescimo > 0) {
     rows2 += `<tr class="tot-row">
@@ -2338,14 +2329,15 @@ function showCotacao() {
     <div class="cot-footer">
       <p>* Câmbio: USD 1 = R$ ${fmt(dolar)} (${dataFmt}). Frete internacional de referência: USD ${fmt(freteT, 0)}.</p>
       <p style="text-align:center">www.pilarimports.com.br</p>
-    </div>${custosHtml}`;
+    </div>`;
 
   document.getElementById('calc-sec').style.display = 'none';
   document.getElementById('cotacao-sec').style.display = 'block';
   window.scrollTo(0, 0);
 }
 
-// Anexo "ANEXO — RESUMO FISCAL" da cotação (checkbox #cot_custos_imp): réplica COMPLETA do
+// Anexo "ANEXO — RESUMO FISCAL" — SÓ do PDF INTERNO (gerarPdfInterno); NUNCA entra na tela
+// da cotação nem no PDF do cliente (expõe lucro/margem). Réplica COMPLETA do
 // Resumo Fiscal da tela (Importação, Venda, Resultado — mesmo resumoFiscalCorpo sobre o mesmo
 // t do calcAll, via _fiscalAtual) + "Resumo por NCM". Vai no FINAL, em página própria.
 function cotacaoCustosHtml() {
@@ -2444,7 +2436,12 @@ function hideCotacao() {
 // Não toca no motor de precificação nem no conteúdo: apenas lê o
 // .cot-wrap já renderizado por showCotacao() e o transforma em PDF.
 // ============================================================
-function gerarPdfCotacao(btn) {
+// PDF INTERNO: mesma cotação + "ANEXO — RESUMO FISCAL" (lucro/margem) em página própria.
+// O anexo é injetado SÓ no clone do PDF — a tela da cotação (do cliente) não muda.
+function gerarPdfInterno(btn) { gerarPdfCotacao(btn, { interno: true }); }
+
+function gerarPdfCotacao(btn, opts) {
+  const interno = !!(opts && opts.interno);
   const src = document.getElementById('cot-content');
   if (!src) return;
   if (typeof html2pdf === 'undefined') {
@@ -2455,6 +2452,11 @@ function gerarPdfCotacao(btn) {
   // Clona o container e converte os <textarea> (cujo texto digitado o
   // html2canvas não captura) em <div> com o mesmo valor, preservando layout.
   const clone = src.cloneNode(true);
+  if (interno) {                                   // anexo só no PDF interno
+    const tmp = document.createElement('div');
+    tmp.innerHTML = cotacaoCustosHtml();
+    if (tmp.firstElementChild) clone.appendChild(tmp.firstElementChild);
+  }
   const origTAs  = src.querySelectorAll('textarea');
   const cloneTAs = clone.querySelectorAll('textarea');
   cloneTAs.forEach((ta, i) => {
@@ -2504,8 +2506,8 @@ function gerarPdfCotacao(btn) {
   holder.appendChild(clone);
   document.body.appendChild(holder);
 
-  // Anexo "Custos de Importação" (opcional): sai do clone da proposta e vira uma 2ª parte
-  // do PDF, começando em página nova. Sem anexo → fluxo de sempre (uma parte só).
+  // Anexo Resumo Fiscal (só PDF interno): sai do clone da proposta e vira uma 2ª parte
+  // do PDF, começando em página nova. Sem anexo (cliente) → fluxo de sempre (uma parte só).
   let anexoWrap = null;
   const anexo = clone.querySelector('.cot-anexo');
   if (anexo) {
@@ -2530,7 +2532,7 @@ function gerarPdfCotacao(btn) {
 
   let job = html2pdf().set({
     margin: 10,
-    filename: `Cotação - ${nomeCliente}.pdf`,
+    filename: interno ? `Cotação INTERNA - ${nomeCliente}.pdf` : `Cotação - ${nomeCliente}.pdf`,
     image: { type: 'jpeg', quality: 0.98 },
     html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false, windowWidth: 1020, width: 1020 },
     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
@@ -2547,7 +2549,7 @@ function gerarPdfCotacao(btn) {
     .catch(err => { console.error(err); alert('Falha ao gerar o PDF: ' + err.message); })
     .finally(() => {
       document.body.removeChild(holder);
-      if (btn) { btn.disabled = false; btn.textContent = btn.dataset.txt || '📄 Salvar PDF da Cotação'; }
+      if (btn) { btn.disabled = false; btn.textContent = btn.dataset.txt || '📄 PDF para o Cliente (sem margem)'; }
     });
 }
 </script>
