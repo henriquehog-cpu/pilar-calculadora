@@ -1055,6 +1055,12 @@ function aplicarRotulosTipoVenda() {
   document.querySelectorAll('.icms-ef-pct').forEach(e => e.textContent = r.ef);
   const nota = document.getElementById('difal_interna_mg_note');
   if (nota) nota.style.display = getTipoVenda() === 'interna' ? 'block' : 'none';
+  // Chips de alíquota por item: re-renderiza só os já exibidos (chip vazio = produto não
+  // encontrado/sem alíquota → continua vazio).
+  itemIds.forEach(id => {
+    const el = document.getElementById('aliq_' + id);
+    if (el && el.innerHTML !== '') renderAliqTags(id);
+  });
 }
 
 function fmt(v, decimals = 2) {
@@ -1910,15 +1916,7 @@ function setAliq(itemId, p) {
   };
   const ncmEl = document.getElementById('ncm_' + itemId);
   if (ncmEl) ncmEl.value = p.ncm || '';
-  const aliqEl = document.getElementById('aliq_' + itemId);
-  if (aliqEl) {
-    const a = itemAliq[itemId];
-    aliqEl.innerHTML = [
-      ['II', fmtPct(a.ii)], ['IPI', fmtPct(a.ipi)],
-      ['PIS imp', fmtPct(a.pis_imp)], ['COFINS imp', fmtPct(a.cof_imp)],
-      ['ICMS inter', fmtPct(a.icms_inter)], ['Reg.Espec', fmtPct(a.reg_espec_inter)]
-    ].map(([k,v]) => `<span class="aliq-tag">${k}: <b>${v}</b></span>`).join('');
-  }
+  renderAliqTags(itemId);
 }
 
 function selectProd(itemId, prodIdx) {
@@ -1943,12 +1941,7 @@ function selectProd(itemId, prodIdx) {
   };
 
   // Show alíquotas tags
-  const a = itemAliq[itemId];
-  document.getElementById('aliq_' + itemId).innerHTML = [
-    ['II', fmtPct(a.ii)], ['IPI', fmtPct(a.ipi)],
-    ['PIS imp', fmtPct(a.pis_imp)], ['COFINS imp', fmtPct(a.cof_imp)],
-    ['ICMS inter', fmtPct(a.icms_inter)], ['Reg.Espec', fmtPct(a.reg_espec_inter)]
-  ].map(([k,v]) => `<span class="aliq-tag">${k}: <b>${v}</b></span>`).join('');
+  renderAliqTags(itemId);
 
   const cadCont = document.getElementById('cadastro_' + itemId);
   if (cadCont) cadCont.dataset.state = '';
@@ -2149,13 +2142,20 @@ function cadAliqLive(id) {
   calcAll();
 }
 
+// Chips de alíquota do item (aliq_<id>). Fonte única (setAliq/selectProd/cadAliqLive e a
+// troca do Tipo de venda). Os chips de ICMS seguem o tipo de venda — os MESMOS números que
+// o motor usa (icmsEfRate): interestadual → "ICMS inter" (a.icms_inter) + "Reg.Espec"
+// (a.reg_espec_inter); interna MG → "ICMS intra" 18% (destacado) + "Reg.Espec" 14% (efetivo).
 function renderAliqTags(id) {
   const a = itemAliq[id], el = document.getElementById('aliq_' + id);
   if (!a || !el) return;
+  const icms = getTipoVenda() === 'interna'
+    ? [['ICMS intra', fmtPct(ICMS_DEST_INTERNA_MG)], ['Reg.Espec', fmtPct(icmsEfRate(a))]]
+    : [['ICMS inter', fmtPct(a.icms_inter)],         ['Reg.Espec', fmtPct(icmsEfRate(a))]];
   el.innerHTML = [
     ['II', fmtPct(a.ii)], ['IPI', fmtPct(a.ipi)],
     ['PIS imp', fmtPct(a.pis_imp)], ['COFINS imp', fmtPct(a.cof_imp)],
-    ['ICMS inter', fmtPct(a.icms_inter)], ['Reg.Espec', fmtPct(a.reg_espec_inter)]
+    ...icms
   ].map(([k, v]) => `<span class="aliq-tag">${k}: <b>${v}</b></span>`).join('');
 }
 

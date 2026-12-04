@@ -610,6 +610,13 @@ motor do processo (`calc.js`/`calc-processo.js`) — ver §5.**
   `.icms-ef-pct`, via `icmsRotulos()`) e mostra o aviso `#difal_interna_mg_note` ("DIFAL não
   se aplica") na interna. A linha do Resumo Fiscal vira "ICMS Efetivo (14%)" / "(1,5%)". A
   cotação/PDF não mostra ICMS — os valores em R$ recalculam pelo PV novo.
+- Chips de alíquota por item (`aliq_<id>`, `.aliq-tag`): montados SÓ em `renderAliqTags(id)`
+  (usado por `setAliq`, `selectProd`, `cadAliqLive` e pelo `aplicarRotulosTipoVenda`, que
+  re-renderiza os chips já exibidos a cada `calcAll` — logo, na troca do select). II/IPI/
+  PIS imp/COFINS imp não mudam; os de ICMS seguem o tipo: interestadual → "ICMS inter"
+  (`a.icms_inter`, 4%) + "Reg.Espec" (1,5%); interna → "ICMS intra" **18%**
+  (`ICMS_DEST_INTERNA_MG`) + "Reg.Espec" **14%** (`icmsEfRate`, o mesmo número do motor).
+  Chip vazio (produto não encontrado) continua vazio.
 - **Não chega ao painel:** `calc.js`/`calc-processo.js`/`npCalcResultado` seguem só
   interestadual.
 - Validação jsdom (8 cenários: Real/Presumido × DIFAL on/off × PV manual on/off): sim
