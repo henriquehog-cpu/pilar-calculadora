@@ -724,11 +724,13 @@ cost-plus). Histórico: 69063ec (checkbox, só custos de importação) → 22100
 Resumo Fiscal completo) → 03d4d5c (separou cliente × "PDF Interno", cliente nunca via
 margem) → **revertido** para o modelo do 2210033 (checkbox na cotação do cliente; sem
 botão/arquivo "interno"). A regra "a cotação do cliente nunca mostra margem" **não vale
-mais**. **Ordem do documento:** proposta → [`div.cot-anexo`, se ligado] → `.cot-footer` (câmbio +
-frete de referência + site) **uma vez, por último** — em `showCotacao` o `${custosHtml}` vem
-ANTES do rodapé (dez/2026; antes o rodapé ficava entre a proposta e o anexo, parecendo fim do
-documento). Off → `custosHtml` = '' → HTML byte-idêntico ao anterior.
-Conteúdo do anexo (`cotacaoCustosHtml()`, um `div.cot-anexo`, antes do `.cot-footer`):
+mais**. **Ordem do documento:** itens → [`div.cot-anexo`, se ligado] → `.cot-encerramento`
+(Prazo/Condições de Pagamento/Observações) → `.cot-footer` (câmbio + frete de referência + site)
+**uma vez, por último**. Em `showCotacao` o `${custosHtml}` vem logo após `${op2Html}` e ANTES do
+`.cot-encerramento` (dez/2026: o bloco Prazo/Condições/Observações foi tirado do meio — ficava entre
+os itens e o anexo — e virou o fecho da cotação, logo antes do rodapé). Off → `custosHtml` = '' →
+itens → encerramento → rodapé (igual ao anterior, agora com a classe `cot-encerramento`).
+Conteúdo do anexo (`cotacaoCustosHtml()`, um `div.cot-anexo`, entre os itens e o `.cot-encerramento`):
 - **"ANEXO — RESUMO FISCAL"** (título + "Lucro Real/Presumido · Venda <tipo>") e a **réplica
   completa** do Resumo Fiscal da tela — Importação, Venda (NF Total, ICMS Efetivo, PIS/COFINS
   Venda, CSLL, IR, Comissão, Total Impostos Venda) e Resultado (Receita, Custo Final, DIFAL
@@ -740,9 +742,9 @@ Conteúdo do anexo (`cotacaoCustosHtml()`, um `div.cot-anexo`, antes do `.cot-fo
   ocorrência; "(N itens)" quando agrupa): CIF R$, II, IPI, PIS Imp, COFINS Imp, ICMS Imp e
   Total Impostos (= soma dos 5, **inclui ICMS-imp informativo** — nota no rodapé da tabela).
   Linha TOTAL = totais do bloco acima (soma das linhas bate).
-- **PDF:** com anexo, `gerarPdfCotacao` tira o `.cot-anexo` **e o `.cot-footer`** do clone
-  (rodapé vai para o fim do `anexoWrap` → última página; `.cot-footer` entra nas quebras do
-  `_pdfQuebrasAnexo` para não partir ao meio) e gera um PDF em
+- **PDF:** com anexo, `gerarPdfCotacao` move para o `anexoWrap` (parte 2), nesta ordem,
+  `.cot-anexo` → `.cot-encerramento` → `.cot-footer` (encerramento e rodapé vão para o fim da
+  última página; ambos entram nas quebras do `_pdfQuebrasAnexo` para não partir ao meio) e gera um PDF em
   **duas partes** (`from(clone).toPdf()` → `pdf.addPage()` → `from(anexoWrap)`), o anexo
   começando em página nova, também a 1020px (proposta inteira na pág. 1). As quebras do
   anexo são feitas por `_pdfQuebrasAnexo` (espaçadores antes de título do anexo, título de

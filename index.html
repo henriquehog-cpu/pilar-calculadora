@@ -2367,7 +2367,7 @@ function showCotacao() {
     <div class="cot-sec-title">OPÇÃO 1 — PAGAMENTO À VISTA</div>
     <table class="cot-table">${thRow}<tbody>${rows1}</tbody></table>
     ${op2Html}
-    <div style="margin-top:${acrescimo > 0 ? '0' : '22px'}">
+    ${custosHtml}<div class="cot-encerramento" style="margin-top:${acrescimo > 0 ? '0' : '22px'}">
       <label class="cot-lbl">Prazo de Entrega Estimado</label>
       <textarea class="cot-ta" rows="2" placeholder="Ex.: 60 dias após confirmação do pedido"></textarea>
       <label class="cot-lbl">Condições de Pagamento</label>
@@ -2375,12 +2375,13 @@ function showCotacao() {
       <label class="cot-lbl">Observações</label>
       <textarea class="cot-ta" rows="3" placeholder="Observações adicionais..."></textarea>
     </div>
-    ${custosHtml}<div class="cot-footer">
+    <div class="cot-footer">
       <p>* Câmbio: USD 1 = R$ ${fmt(dolar)} (${dataFmt}). Frete internacional de referência: USD ${fmt(freteT, 0)}.</p>
       <p style="text-align:center">www.pilarimports.com.br</p>
     </div>`;
-  // Ordem: proposta → [anexo Resumo Fiscal, se ligado] → rodapé (câmbio + site) UMA vez, no
-  // FINAL. Checkbox off → custosHtml '' → mesmo HTML de antes (rodapé logo após a proposta).
+  // Ordem: itens → [ANEXO Resumo Fiscal, se ligado] → ENCERRAMENTO (prazo/condições/observações)
+  // → rodapé (câmbio + site). Checkbox off → custosHtml '' → itens → encerramento → rodapé
+  // (idêntico ao de antes). Prazo/condições/observações saíram do meio e viraram o fecho.
 
   document.getElementById('calc-sec').style.display = 'none';
   document.getElementById('cotacao-sec').style.display = 'block';
@@ -2448,7 +2449,7 @@ function cotacaoCustosHtml() {
 function _pdfQuebrasAnexo(wrap) {
   const pageH = Math.floor(wrap.getBoundingClientRect().width * (297 - 20) / (210 - 20)) - 2;
   if (!(pageH > 0)) return;
-  wrap.querySelectorAll('.cot-anexo-tit, .rf-group-title, .rf-row, .rf-sep, .cot-sec-title, tbody tr, .cot-nota, .cot-footer').forEach(el => {
+  wrap.querySelectorAll('.cot-anexo-tit, .rf-group-title, .rf-row, .rf-sep, .cot-sec-title, tbody tr, .cot-nota, .cot-encerramento, .cot-footer').forEach(el => {
     const base = wrap.getBoundingClientRect().top;
     const r = el.getBoundingClientRect();
     const top = r.top - base;
@@ -2563,8 +2564,10 @@ function gerarPdfCotacao(btn) {
     anexo.style.marginTop = '0';
     anexo.querySelectorAll('.cot-custos').forEach((b, i) => { if (i === 0) b.style.marginTop = '0'; });
     anexoWrap.appendChild(anexo);
+    const enc = clone.querySelector('.cot-encerramento');
+    if (enc) anexoWrap.appendChild(enc);             // prazo/condições/observações depois do anexo
     const rodape = clone.querySelector('.cot-footer');
-    if (rodape) anexoWrap.appendChild(rodape);       // rodapé no fim do anexo (última página)
+    if (rodape) anexoWrap.appendChild(rodape);       // rodapé por último (câmbio + site)
     holder.appendChild(anexoWrap);
     _pdfQuebrasAnexo(anexoWrap);
   }
