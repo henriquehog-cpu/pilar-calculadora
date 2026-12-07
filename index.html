@@ -2375,10 +2375,12 @@ function showCotacao() {
       <label class="cot-lbl">Observações</label>
       <textarea class="cot-ta" rows="3" placeholder="Observações adicionais..."></textarea>
     </div>
-    <div class="cot-footer">
+    ${custosHtml}<div class="cot-footer">
       <p>* Câmbio: USD 1 = R$ ${fmt(dolar)} (${dataFmt}). Frete internacional de referência: USD ${fmt(freteT, 0)}.</p>
       <p style="text-align:center">www.pilarimports.com.br</p>
-    </div>${custosHtml}`;
+    </div>`;
+  // Ordem: proposta → [anexo Resumo Fiscal, se ligado] → rodapé (câmbio + site) UMA vez, no
+  // FINAL. Checkbox off → custosHtml '' → mesmo HTML de antes (rodapé logo após a proposta).
 
   document.getElementById('calc-sec').style.display = 'none';
   document.getElementById('cotacao-sec').style.display = 'block';
@@ -2446,7 +2448,7 @@ function cotacaoCustosHtml() {
 function _pdfQuebrasAnexo(wrap) {
   const pageH = Math.floor(wrap.getBoundingClientRect().width * (297 - 20) / (210 - 20)) - 2;
   if (!(pageH > 0)) return;
-  wrap.querySelectorAll('.cot-anexo-tit, .rf-group-title, .rf-row, .rf-sep, .cot-sec-title, tbody tr, .cot-nota').forEach(el => {
+  wrap.querySelectorAll('.cot-anexo-tit, .rf-group-title, .rf-row, .rf-sep, .cot-sec-title, tbody tr, .cot-nota, .cot-footer').forEach(el => {
     const base = wrap.getBoundingClientRect().top;
     const r = el.getBoundingClientRect();
     const top = r.top - base;
@@ -2546,7 +2548,8 @@ function gerarPdfCotacao(btn) {
   document.body.appendChild(holder);
 
   // Anexo Resumo Fiscal (checkbox ligado): sai do clone da proposta e vira uma 2ª parte
-  // do PDF, começando em página nova. Sem anexo → fluxo de sempre (uma parte só).
+  // do PDF, começando em página nova; o rodapé (câmbio + site) vai JUNTO, depois do anexo,
+  // para fechar o documento na última página. Sem anexo → fluxo de sempre (uma parte só).
   let anexoWrap = null;
   const anexo = clone.querySelector('.cot-anexo');
   if (anexo) {
@@ -2560,6 +2563,8 @@ function gerarPdfCotacao(btn) {
     anexo.style.marginTop = '0';
     anexo.querySelectorAll('.cot-custos').forEach((b, i) => { if (i === 0) b.style.marginTop = '0'; });
     anexoWrap.appendChild(anexo);
+    const rodape = clone.querySelector('.cot-footer');
+    if (rodape) anexoWrap.appendChild(rodape);       // rodapé no fim do anexo (última página)
     holder.appendChild(anexoWrap);
     _pdfQuebrasAnexo(anexoWrap);
   }

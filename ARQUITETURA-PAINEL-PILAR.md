@@ -724,7 +724,11 @@ cost-plus). Histórico: 69063ec (checkbox, só custos de importação) → 22100
 Resumo Fiscal completo) → 03d4d5c (separou cliente × "PDF Interno", cliente nunca via
 margem) → **revertido** para o modelo do 2210033 (checkbox na cotação do cliente; sem
 botão/arquivo "interno"). A regra "a cotação do cliente nunca mostra margem" **não vale
-mais**. Conteúdo do anexo (`cotacaoCustosHtml()`, um `div.cot-anexo`, depois do `.cot-footer`):
+mais**. **Ordem do documento:** proposta → [`div.cot-anexo`, se ligado] → `.cot-footer` (câmbio +
+frete de referência + site) **uma vez, por último** — em `showCotacao` o `${custosHtml}` vem
+ANTES do rodapé (dez/2026; antes o rodapé ficava entre a proposta e o anexo, parecendo fim do
+documento). Off → `custosHtml` = '' → HTML byte-idêntico ao anterior.
+Conteúdo do anexo (`cotacaoCustosHtml()`, um `div.cot-anexo`, antes do `.cot-footer`):
 - **"ANEXO — RESUMO FISCAL"** (título + "Lucro Real/Presumido · Venda <tipo>") e a **réplica
   completa** do Resumo Fiscal da tela — Importação, Venda (NF Total, ICMS Efetivo, PIS/COFINS
   Venda, CSLL, IR, Comissão, Total Impostos Venda) e Resultado (Receita, Custo Final, DIFAL
@@ -736,7 +740,9 @@ mais**. Conteúdo do anexo (`cotacaoCustosHtml()`, um `div.cot-anexo`, depois do
   ocorrência; "(N itens)" quando agrupa): CIF R$, II, IPI, PIS Imp, COFINS Imp, ICMS Imp e
   Total Impostos (= soma dos 5, **inclui ICMS-imp informativo** — nota no rodapé da tabela).
   Linha TOTAL = totais do bloco acima (soma das linhas bate).
-- **PDF:** com anexo, `gerarPdfCotacao` tira o `.cot-anexo` do clone e gera um PDF em
+- **PDF:** com anexo, `gerarPdfCotacao` tira o `.cot-anexo` **e o `.cot-footer`** do clone
+  (rodapé vai para o fim do `anexoWrap` → última página; `.cot-footer` entra nas quebras do
+  `_pdfQuebrasAnexo` para não partir ao meio) e gera um PDF em
   **duas partes** (`from(clone).toPdf()` → `pdf.addPage()` → `from(anexoWrap)`), o anexo
   começando em página nova, também a 1020px (proposta inteira na pág. 1). As quebras do
   anexo são feitas por `_pdfQuebrasAnexo` (espaçadores antes de título do anexo, título de
@@ -746,7 +752,8 @@ mais**. Conteúdo do anexo (`cotacaoCustosHtml()`, um `div.cot-anexo`, depois do
   real ≈ 1487px) — as quebras dele caem a ~70% da folha. **Pendência conhecida (anterior,
   não tocada):** a parte da proposta segue com o pagebreak do html2pdf; com muitos itens
   (~14 + opção a prazo) surge um vão no meio da tabela e uma 2ª página quase vazia.
-  Impressão (`window.print`): `@media print .cot-anexo{break-before:page}`.
+  Impressão (`window.print`): `@media print .cot-anexo{break-before:page}`; o rodapé segue
+  a ordem do DOM (fim do anexo).
 - Validação (jsdom, 16 cenários: Real/Presumido × prazo × Interestadual/Interna × multi/um
   NCM, DIFAL, margem negativa): checkbox **off** → cotação, clone do PDF e card do Resumo
   Fiscal byte-idênticos ao 2210033 off (sem nenhum termo de venda/margem); **on** →
