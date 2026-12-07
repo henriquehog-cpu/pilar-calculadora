@@ -50,7 +50,16 @@ Lido por `lerDados()` (garante as chaves-array). Chaves:
 - `pilar_demandas: []` — demandas/cotações (Nova Demanda).
 - `pilar_simulacoes: []` — simulações da Calculadora.
 - `pilar_config: {}` — configurações; inclui `frete_referencia` (frete 40'HC de
-  referência, alimentado pela Astrid) e `defaults` (custos operacionais padrão).
+  referência, alimentado pela Astrid **ou lançado à mão** em Configurações) e `defaults`
+  (custos operacionais padrão). Forma: `frete_referencia = { atual: {valor_usd, data},
+  historico: [{valor_usd, data}, …] }` — `historico[0]` = mais recente; `atual` = topo.
+  Tela "Frete de Referência 40'HC" (Configurações): destaque do atual + histórico com
+  🗑 Apagar (`freteRefApagar` → `freteRefRemover`, promove o próximo) + **entrada manual**
+  (Valor USD + Data, default hoje; `freteRefAdicionar` → `freteRefIncluir` faz `unshift`
+  e seta `atual`; valida valor > 0 e data). Ambos persistem via
+  `localStorage.setItem('pilar_config')` → auto-sync → `POST /api/dados` (merge) e
+  re-renderizam só `#cfg-frete-ref-body`. `freteInicialNovoProcesso` lê `.atual` para
+  sugerir o frete no Novo Processo.
 - `pilar_descricoes_di: {}` — descrições de DI por família/código.
 
 ### `fornecedores.json` — cadastro de fornecedores (array) [Fatia 1]
@@ -813,7 +822,7 @@ Consome, **read-only**, endpoints do proxy:
 - `GET /api/impostos-posvenda` — impostos a recolher (mesma régua da tela).
 - Também **escreve** via `POST /api/processos` (merge por id + merge de chaves de topo —
   payload parcial não apaga o resto do processo) e alimenta o **frete de referência** (`pilar_config.frete_referencia`, tela
-  read-only "Frete de Referência 40'HC" no painel).
+  "Frete de Referência 40'HC" no painel — que também aceita entrada manual na mesma estrutura).
 - O dashboard e o resumo diário filtram `status === 'ativo'` (finalizados somem de ambos).
 - **Sync Handline → Painel** (job cron da OpenClaw, terça 18h SP; script
   `/root/.openclaw/integrations/sync_handline.py`, só no servidor, fora do repo): lê o

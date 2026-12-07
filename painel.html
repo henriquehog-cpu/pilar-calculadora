@@ -926,6 +926,13 @@ function renderConfig() {
         <div class="card-hd tq">Frete de Referência 40'HC</div>
         <div class="card-bd">
           <div id="cfg-frete-ref-body">${freteRefBodyHTML()}</div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-top:14px;padding-top:12px;border-top:1px solid #eee">
+            <div class="field" style="margin:0"><label for="cfg-frete-ref-valor">Valor (USD)</label>
+              <input type="number" id="cfg-frete-ref-valor" min="0" step="0.01" placeholder="ex.: 7200" style="width:140px"></div>
+            <div class="field" style="margin:0"><label for="cfg-frete-ref-data">Data</label>
+              <input type="date" id="cfg-frete-ref-data" value="${freteRefHojeISO()}"></div>
+            <button class="btn btn-s" onclick="freteRefAdicionar()">➕ Adicionar frete de referência</button>
+          </div>
         </div>
       </div>
 
@@ -962,7 +969,7 @@ function salvarConfig() {
   setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 1800);
 }
 
-// ── Frete de Referência 40'HC (read-only + apagar; a Astrid alimenta) ────────
+// ── Frete de Referência 40'HC (a Astrid alimenta; tela: apagar + entrada manual) ─
 // Remoção PURA: faz splice do índice e re-deriva atual = historico[0] (Opção B —
 // apagar o atual promove o próximo; não perde a rastreabilidade). Índice inválido → no-op.
 function freteRefRemover(fr, indice) {
@@ -1002,6 +1009,39 @@ function freteRefBodyHTML() {
         <tbody>${linhas}</tbody>
       </table></div>` : '';
   return destaque + tabela;
+}
+
+// Data local (não UTC) em ISO yyyy-mm-dd — default do campo "Data" da entrada manual.
+function freteRefHojeISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// Inclusão PURA: nova entrada {valor_usd, data} vai pro TOPO do histórico (índice 0 =
+// mais recente) e vira o atual — mesma estrutura que a Astrid grava. Preserva outras chaves de fr.
+function freteRefIncluir(fr, valorUSD, dataISO) {
+  const hist  = Array.isArray(fr && fr.historico) ? fr.historico.slice() : [];
+  const nova  = { valor_usd: valorUSD, data: dataISO };
+  hist.unshift(nova);
+  return { ...(fr || {}), atual: { ...nova }, historico: hist };
+}
+
+// Entrada MANUAL (quando a Astrid não atualiza). Valida valor > 0 e data; persiste igual
+// ao freteRefApagar (setItem → auto-sync → POST /api/dados merge) e re-renderiza só a seção.
+function freteRefAdicionar() {
+  const vEl = document.getElementById('cfg-frete-ref-valor');
+  const dEl = document.getElementById('cfg-frete-ref-data');
+  const valor = parseFloat(vEl && vEl.value);
+  const data  = ((dEl && dEl.value) || '').trim();
+  if (!(valor > 0)) { alert('Informe um valor em USD maior que zero.'); vEl && vEl.focus(); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) { alert('Informe a data do frete.'); dEl && dEl.focus(); return; }
+  const cfg = JSON.parse(localStorage.getItem('pilar_config') || '{}');
+  cfg.frete_referencia = freteRefIncluir(cfg.frete_referencia || {}, valor, data);
+  localStorage.setItem('pilar_config', JSON.stringify(cfg));   // dispara auto-sync → POST /api/dados (merge)
+  const body = document.getElementById('cfg-frete-ref-body');
+  if (body) body.innerHTML = freteRefBodyHTML();
+  if (vEl) vEl.value = '';
+  if (dEl) dEl.value = freteRefHojeISO();
 }
 
 // Apaga uma entrada do histórico (confirma antes). Persiste via setItem('pilar_config')
