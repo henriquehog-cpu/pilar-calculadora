@@ -337,7 +337,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
       <div class="field">
         <label>AFRMM (R$)</label>
         <input type="number" id="c_afrmm" step="1" min="0" readonly class="ro">
-        <span class="note" id="c_afrmm_note">Auto: (frete R$ × 8%) + R$20 fixo — planilha CALCULO GERAL</span>
+        <span class="note" id="c_afrmm_note">Auto: (frete R$ × 8%) + R$20 × nº containers</span>
       </div>
       <div class="field">
         <label>Despachante (R$)</label>
@@ -1042,11 +1042,30 @@ function getRegime() { return document.getElementById('regime')?.value || 'presu
 function getModal() {
   return document.getElementById('modal')?.value === 'aereo' ? 'aereo' : 'maritimo';
 }
-// AFRMM sobre um frete em R$: marítimo = 8% × frete R$ + R$20 fixo; aéreo = 0.
-// Fonte única para updateAFRMM (campo c_afrmm → totalCF), calcItem (afrmmItem) e calcAll (t.afrmm).
-function afrmmDe(freteRS) {
-  return getModal() === 'aereo' ? 0 : 0.08 * freteRS + 20;
+// AFRMM TOTAL do processo: marítimo = 8% × frete internacional R$ + R$20 × nº de containers;
+// aéreo = 0. A parte fixa é POR CONTAINER e entra UMA vez no processo (não por item).
+// Fonte única para updateAFRMM (campo c_afrmm → totalCF), calcItem (afrmmItem = total × prop FOB)
+// e calcAll (t.afrmm = Σ rateios = total).
+function afrmmDe(freteRS, nContainers) {
+  return getModal() === 'aereo' ? 0 : 0.08 * freteRS + 20 * nContainers;
 }
+// Nº de containers do processo: campo global é a fonte de verdade. Fallback (sim legada
+// sem o campo): soma das frações dos itens preenchidos (qtd > 0 e fob > 0); vazio → 1.
+function totalContainersProcesso() {
+  let total = parseFloat(document.getElementById('n_containers')?.value) || 0;
+  if (!total) {
+    itemIds.forEach(id => {
+      const qtd  = parseFloat(document.getElementById('qtd_'  + id)?.value) || 0;
+      const fob  = parseFloat(document.getElementById('fob_'  + id)?.value) || 0;
+      const cont = parseFloat(document.getElementById('cont_' + id)?.value) || 0;
+      if (qtd > 0 && fob > 0) total += cont;
+    });
+  }
+  return total || 1;
+}
+// Frete internacional R$ do processo e AFRMM total — o MESMO número no campo e no motor.
+function freteRSProcesso() { return n('frete_total') * totalContainersProcesso() * n('dolar'); }
+function afrmmTotalProcesso() { return afrmmDe(freteRSProcesso(), totalContainersProcesso()); }
 
 // Tipo de venda: 'interestadual' (padrão/histórico) | 'interna' (venda dentro de MG).
 // Muda só o ICMS efetivo (que entra no custo/margem e na BC de PIS/COFINS) e o DIFAL:
@@ -1076,7 +1095,7 @@ function aplicarRotulosTipoVenda() {
   set('hdr_modal', aereo ? ' | Modal Aéreo' : '');
   set('modal_note', aereo ? 'Aéreo: sem AFRMM' : 'AFRMM aplicado (só marítimo)');
   set('c_afrmm_note', aereo ? 'AFRMM não se aplica (modal aéreo)'
-                            : 'Auto: (frete R$ × 8%) + R$20 fixo — planilha CALCULO GERAL');
+                            : 'Auto: (frete R$ × 8%) + R$20 × nº containers');
   const afEl = document.getElementById('c_afrmm');
   if (afEl) afEl.disabled = aereo;
   set('tipo_venda_note', `ICMS destacado ${r.dest} | efetivo ${r.ef}`);
@@ -1155,21 +1174,8 @@ function onPvUsdChange(id) {
 }
 
 function updateAFRMM() {
-  // Nº de containers é a fonte de verdade (campo global). Fallback (sim legada sem
-  // o campo): soma das frações dos itens preenchidos (qtd > 0 e fob > 0).
-  let totalContainers = parseFloat(document.getElementById('n_containers')?.value) || 0;
-  if (!totalContainers) {
-    itemIds.forEach(id => {
-      const qtd  = parseFloat(document.getElementById('qtd_'  + id)?.value) || 0;
-      const fob  = parseFloat(document.getElementById('fob_'  + id)?.value) || 0;
-      const cont = parseFloat(document.getElementById('cont_' + id)?.value) || 0;
-      if (qtd > 0 && fob > 0) totalContainers += cont;
-    });
-  }
-  if (totalContainers === 0) totalContainers = 1; // padrão de exibição
-
-  const freteRS = n('frete_total') * totalContainers * n('dolar');
-  document.getElementById('c_afrmm').value = afrmmDe(freteRS).toFixed(2);   // aéreo → 0.00
+  const freteRS = freteRSProcesso();
+  document.getElementById('c_afrmm').value = afrmmTotalProcesso().toFixed(2);   // aéreo → 0.00
 
   const difEl = document.getElementById('c_difrete');
   if (difEl && document.activeElement !== difEl) {
@@ -1225,9 +1231,9 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   const bcIcms  = totalValAdu + siscomexRat;
   const icmsImp = bcIcms * aliq.icms_inter;      // não é por dentro
 
-  // 11. AFRMM = 8% × frete R$ do item + R$20 fixo por item (SÓ marítimo; aéreo = 0)
-  //     Planilha: =(frete_RS)*J27+20
-  const afrmmItem   = afrmmDe(freteRS);
+  // 11. AFRMM do item = AFRMM TOTAL do processo (8% × frete R$ + R$20 × nº containers)
+  //     rateado por FOB (prop). R$20 é por CONTAINER, não por item. Aéreo = 0.
+  const afrmmItem   = afrmmTotalProcesso() * prop;
 
   // Custos fixos por container; Despachante/Siscomex rateados por FOB; Dif.Frete 2,0% do frete do item
   const despRat      = n('c_despachante') * prop;
@@ -1341,7 +1347,7 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   return {
     qtd, fob, fobItem, prop, freteRat, cifRS,
     ii, ipi, pisImp, cofImp, icmsImp,
-    cfRat, frodTotal, credTotal,
+    cfRat, frodTotal, credTotal, afrmmItem,
     custoImpTotal, custoImpUnit,
     pv, pvUSD: pv / dolar, pvTotal: pv * qtd,
     com, ipiV, pisV, cofV, icmsEf, csll, ir, irAdic,
@@ -1493,7 +1499,7 @@ function calcAll() {
       tItens.push({ ncm: (document.getElementById('ncm_' + id)?.value || '').trim(),
                     cifRS: r.cifRS, ii: r.ii, ipi: r.ipi, pisImp: r.pisImp,
                     cofImp: r.cofImp, icmsImp: r.icmsImp });
-      t.afrmm       += afrmmDe(freteRSi);       // 8% do frete R$ do item + R$20 (aéreo = 0)
+      t.afrmm       += r.afrmmItem;             // rateio por FOB do AFRMM total (Σ = total; aéreo = 0)
       t.difFrete    += freteRSi * 0.025;        // 2,5% do frete R$ do item
       t.siscomex    += cSisc * r.prop;          // rateio por FOB
       t.despachante += cDesp * r.prop;          // rateio por FOB

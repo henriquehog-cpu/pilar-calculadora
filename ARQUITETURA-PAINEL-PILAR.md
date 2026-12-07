@@ -600,18 +600,26 @@ motor do processo (`calc.js`/`calc-processo.js`) — ver §5.**
 "Informações do Processo" (antes do frete), valores `'maritimo'` (padrão) | `'aereo'`, lido
 por `getModal()`. Persistido em `getSimState().modal`; sim legada sem o campo →
 `'maritimo'` no `applySimState` (diff zero). **AFRMM é tributo só do marítimo:** a fórmula
-vive SÓ em `afrmmDe(freteRS)` (marítimo = 8% × frete R$ + R$20; aéreo = **0**), usada nos
-três pontos — `updateAFRMM()` (campo `c_afrmm` → `totalCF`/`#total_cf`), `calcItem`
-(`afrmmItem` → Custo Desembaraço, `custoImpTotal`/`custoImpUnit`, `cfRat`, loop do PV) e
-`calcAll` (`t.afrmm` do Resumo Fiscal / anexo do PDF interno). AFRMM não entra no CIF nem na
+vive SÓ em `afrmmDe(freteRS, nContainers)` (marítimo = 8% × frete R$ + **R$20 × nº de
+containers**; aéreo = **0**), via `afrmmTotalProcesso()` = `afrmmDe(freteRSProcesso(),
+totalContainersProcesso())` — `totalContainersProcesso()` lê `#n_containers` (fallback sim
+legada: Σ frações dos itens preenchidos; vazio → 1) e `freteRSProcesso()` = frete/container ×
+containers × dólar. Um ÚNICO total alimenta os três pontos — `updateAFRMM()` (campo `c_afrmm`
+→ `totalCF`/`#total_cf`), `calcItem` (`afrmmItem = afrmmTotalProcesso() × prop` — **rateio
+por FOB**, devolvido em `r.afrmmItem` → Custo Desembaraço, `custoImpTotal`/`custoImpUnit`,
+`cfRat`, loop do PV) e `calcAll` (`t.afrmm = Σ r.afrmmItem` = total, Resumo Fiscal / anexo do
+PDF interno). Campo = Σ itens = Resumo Fiscal, sempre. AFRMM não entra no CIF nem na
 base de nenhum imposto ⇒ no aéreo o custo final cai **exatamente** o AFRMM e o PV para a
 mesma margem alvo cai junto (CIF/II/IPI/PIS/COFINS/ICMS-imp inalterados). Apresentação (em
 `aplicarRotulosTipoVenda`, início do `calcAll`): no aéreo o `c_afrmm` fica `0.00` e
 `disabled`, nota "AFRMM não se aplica (modal aéreo)", cabeçalho ganha " | Modal Aéreo"
-(`#hdr_modal`; vazio no marítimo). **Não chega ao painel** (`calc.js` segue com AFRMM sempre).
-Observação (anterior, não alterada): o campo `c_afrmm` soma R$20 **uma vez por processo**
-(8% × frete total + 20), enquanto o motor soma R$20 **por item** — com 3 itens o Resumo
-Fiscal mostra R$40 a mais que o campo. Validação jsdom (16 cenários: Real/Presumido ×
+(`#hdr_modal`; vazio no marítimo). **Não chega ao painel** (`calc.js` segue com AFRMM sempre,
+e ainda com o R$20 **por item** — `painel/js/calc.js` não foi alinhado).
+**Correção dez/2026 (R$20 por container):** antes o motor somava R$20 **por item** (N itens =
+R$20×N) e o campo somava R$20 uma vez — divergiam. Agora parte fixa = R$20 × nº de containers,
+uma vez no processo; o 8% passou a ser rateado por FOB junto (antes ia pela fração de container
+do item). Validação jsdom HEAD×novo: 1 container/1 item marítimo e aéreo → diff zero (custo,
+PV); 2 containers/3 itens → AFRMM = 0,08×frete R$ + 40, campo = Σ itens. Validação jsdom anterior (modal) (16 cenários: Real/Presumido ×
 Inter/Interna × PV manual × DIFAL): sim legada e "marítimo" com diff zero em `r_*`/`s_*`,
 `c_afrmm`, `total_cf`, PV, margem, Resumo Fiscal, cotação, PDF cliente e interno; aéreo:
 AFRMM 0 nos 3 pontos, custo final e `cfRat` caem exatamente o AFRMM por item, margem alvo
@@ -672,7 +680,7 @@ Custo Bruto Total − créditos PIS/COFINS/IPI → Custo Final), Venda (NF Total
   traz valor **unitário** (`icmsEf`, `pisV`, `cofV`, `com`), soma-se `× qtd` — mesmo
   critério do `npCalcResultado`; `csll`/`ir`/`irAdic` já vêm totais do item.
 - O que não está no `r` é reconstruído com as **mesmas fórmulas do `calcItem`** (AFRMM
-  `0,08×freteRS+20`, Dif. Frete `2,5%`, Siscomex/despachante rateados por FOB via `r.prop`,
+  vem de `r.afrmmItem` — rateio por FOB do total `0,08×freteRS + 20×containers`; Dif. Frete `2,5%`, Siscomex/despachante rateados por FOB via `r.prop`,
   agente/armazenagem/capatazia/oplog × fração de container do item), sem recalcular imposto.
 - Créditos zerados no Presumido (⇒ Custo Bruto = Custo Final), igual ao painel.
 - Lucro/Margem são **os mesmos** do Resumo Geral (DIFAL já descontado do lucro agregado).
