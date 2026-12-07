@@ -609,6 +609,12 @@ três bases somam 1,0000 e dão distribuições bem diferentes (peso 0,20/0,13/0
 qtd 0,67/0,06/0,28); peso sem preencher → alerta. Guardas: sem itens válidos / N≤0 / base zerada →
 `alert`. Motivação: em embarque aéreo o frete é por peso/cubagem — ratear por FOB faz o frete/kg
 variar demais entre itens (ex.: R$1–93/kg num mesmo embarque), distorcendo o custo por item.
+**Colar pesos em lote (`togglePesoPaste`/`aplicarPesosColados`, botão "📋 Colar pesos"):** abre painel
+`#peso-paste` com textarea; cola-se a coluna de kg da planilha (1 valor por linha, na ordem dos itens)
+e preenche os `#peso_<id>` em sequência. Parser `_parseNumBR` aceita `27`, `4.16` e `4,16` (pt-BR e
+en; `1.234,5` → milhar/decimal). Avisa quando a qtd de valores ≠ qtd de itens (confira a ordem).
+Evita digitar peso item a item no aéreo com muitos itens. Validado jsdom (mix `,`/`.`, rateio por
+peso libera a trava; descasamento alerta).
 
 **Modelo tributário (Atual 2026 | Reforma 2027 — CBS/IBS) — Calculadora (`index.html`, dez/2026):**
 select `#reforma` (`'atual'` padrão | `'reforma'`) no card "Informações do Processo", após o Regime,

@@ -419,11 +419,22 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
       <option value="qtd">Ratear por Quantidade</option>
     </select>
     <button class="btn btn-s" onclick="ratearContainers()" title="Preenche a fração de container de cada item pela base escolhida, fazendo a soma bater com o Nº de containers">⚡ Ratear</button>
+    <button class="btn btn-s" onclick="togglePesoPaste()" title="Colar a coluna de pesos (kg) da planilha de uma vez, na ordem dos itens">📋 Colar pesos</button>
   </span>
   <button class="btn btn-s" id="btn-salvar-sim" onclick="saveSimulacao()">💾 Salvar Simulação</button>
   <button class="btn btn-s" onclick="_salvarComoNova()">💾 Salvar como nova</button>
   <button class="btn btn-s" onclick="toggleSimulacoes()">📋 Simulações Salvas</button>
   <button class="btn btn-s" onclick="copySimUrl()">🔗 Copiar Link</button>
+</div>
+<div id="peso-paste" style="display:none;margin-bottom:20px;background:#F3F7FA;border:1px solid var(--border);border-radius:8px;padding:14px 16px">
+  <div style="font-size:13px;font-weight:600;margin-bottom:6px">Colar pesos (kg)</div>
+  <div style="font-size:12px;color:var(--cinza-med);margin-bottom:8px">Cole a coluna de pesos da planilha — <b>um valor por linha, na mesma ordem dos itens</b> (de cima para baixo). Aceita 27, 4.16 ou 4,16.</div>
+  <textarea id="peso-paste-ta" rows="5" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:13px;padding:8px;border:1px solid var(--border);border-radius:6px" placeholder="27&#10;17.5&#10;87.5&#10;..."></textarea>
+  <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+    <button class="btn btn-p" onclick="aplicarPesosColados()">Aplicar pesos</button>
+    <button class="btn btn-s" onclick="togglePesoPaste()">Cancelar</button>
+    <span id="peso-paste-msg" style="font-size:12px;color:var(--cinza-med)"></span>
+  </div>
 </div>
 <div id="cont-erro" style="display:none;margin-bottom:20px;background:#FDECEA;border:1px solid #E57373;color:#C62828;border-radius:8px;padding:12px 16px;font-size:13px;font-weight:600"></div>
 <div id="sim-panel" style="display:none;margin-bottom:20px">
@@ -1539,6 +1550,45 @@ function ratearContainers() {
     if (el) el.value = frac;
   });
   calcAll();
+}
+
+// Colar pesos em lote: abre/fecha o painel de colagem.
+function togglePesoPaste() {
+  const p = document.getElementById('peso-paste');
+  if (!p) return;
+  const abrir = p.style.display === 'none' || !p.style.display;
+  p.style.display = abrir ? '' : 'none';
+  const msg = document.getElementById('peso-paste-msg'); if (msg) msg.textContent = '';
+  if (abrir) document.getElementById('peso-paste-ta')?.focus();
+}
+
+// Parser pt-BR/en: "27", "4.16", "4,16", "1.234,5" → número.
+function _parseNumBR(s) {
+  s = String(s).trim(); if (!s) return null;
+  if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (s.includes(',')) s = s.replace(',', '.');
+  const v = parseFloat(s);
+  return isNaN(v) ? null : v;
+}
+
+// Aplica a coluna colada aos campos #peso_<id>, na ordem dos itens (1 valor por linha).
+function aplicarPesosColados() {
+  const ta = document.getElementById('peso-paste-ta');
+  const msg = document.getElementById('peso-paste-msg');
+  const linhas = (ta?.value || '').split(/\r?\n/).map(_parseNumBR).filter(v => v !== null);
+  if (!linhas.length) { if (msg) msg.textContent = 'Nenhum número reconhecido.'; return; }
+  let aplicados = 0;
+  itemIds.forEach((id, i) => {
+    if (i < linhas.length) {
+      const el = document.getElementById('peso_' + id);
+      if (el) { el.value = linhas[i]; aplicados++; }
+    }
+  });
+  const nItens = itemIds.length;
+  let txt = `${aplicados} peso(s) aplicado(s)`;
+  if (linhas.length !== nItens) txt += ` — atenção: ${linhas.length} valores colados para ${nItens} itens (confira a ordem).`;
+  else txt += ' ✓';
+  if (msg) msg.textContent = txt;
 }
 
 function calcAll() {
