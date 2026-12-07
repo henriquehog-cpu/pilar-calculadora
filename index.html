@@ -274,6 +274,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <select id="modal" onchange="calcAll()">
           <option value="maritimo">Marítimo</option>
           <option value="aereo">Aéreo</option>
+          <option value="rodoviario">Rodoviário</option>
         </select>
         <span class="note" id="modal_note">AFRMM aplicado (só marítimo)</span>
       </div>
@@ -688,8 +689,8 @@ function applySimState(state) {
   set('regime',         state.regime || 'real');
   // Tipo de venda: sim legada (sem o campo) → 'interestadual' (comportamento anterior, diff zero).
   set('tipo_venda',     state.tipo_venda === 'interna' ? 'interna' : 'interestadual');
-  // Modal: sim legada (sem o campo) → 'maritimo' (AFRMM como sempre, diff zero).
-  set('modal',          state.modal === 'aereo' ? 'aereo' : 'maritimo');
+  // Modal: sim legada (sem o campo) ou valor desconhecido → 'maritimo' (AFRMM como sempre, diff zero).
+  set('modal',          Object.hasOwn(MODAIS, state.modal) ? state.modal : 'maritimo');
   set('c_siscomex',     state.c_siscomex);
   set('c_despachante',  state.c_despachante);
   set('c_agente',       state.c_agente);
@@ -1037,17 +1038,20 @@ function n(id) { return parseFloat(document.getElementById(id)?.value) || 0; }
 // para preservar seus resultados (diff zero). 'real' reproduz o motor anterior.
 function getRegime() { return document.getElementById('regime')?.value || 'presumido'; }
 
-// Modal do transporte internacional: 'maritimo' (padrão/histórico) | 'aereo'.
-// AFRMM é tributo SÓ do modal marítimo → no aéreo = 0 em todos os pontos (afrmmDe).
+// Modal do transporte internacional: 'maritimo' (padrão/histórico) | 'aereo' | 'rodoviario'.
+// AFRMM é tributo SÓ do modal marítimo → no aéreo e no rodoviário = 0 em todos os pontos (afrmmDe).
+const MODAIS = { maritimo: 'Marítimo', aereo: 'Aéreo', rodoviario: 'Rodoviário' };
 function getModal() {
-  return document.getElementById('modal')?.value === 'aereo' ? 'aereo' : 'maritimo';
+  const v = document.getElementById('modal')?.value;
+  return Object.hasOwn(MODAIS, v) ? v : 'maritimo';
 }
+function semAfrmm() { return getModal() !== 'maritimo'; }
 // AFRMM TOTAL do processo: marítimo = 8% × frete internacional R$ + R$20 × nº de containers;
 // aéreo = 0. A parte fixa é POR CONTAINER e entra UMA vez no processo (não por item).
 // Fonte única para updateAFRMM (campo c_afrmm → totalCF), calcItem (afrmmItem = total × prop FOB)
 // e calcAll (t.afrmm = Σ rateios = total).
 function afrmmDe(freteRS, nContainers) {
-  return getModal() === 'aereo' ? 0 : 0.08 * freteRS + 20 * nContainers;
+  return semAfrmm() ? 0 : 0.08 * freteRS + 20 * nContainers;
 }
 // Nº de containers do processo: campo global é a fonte de verdade. Fallback (sim legada
 // sem o campo): soma das frações dos itens preenchidos (qtd > 0 e fob > 0); vazio → 1.
@@ -1091,13 +1095,14 @@ function aplicarRotulosTipoVenda() {
   const r = icmsRotulos();
   const set = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
   set('hdr_tipo_venda', r.nome);
-  const aereo = getModal() === 'aereo';
-  set('hdr_modal', aereo ? ' | Modal Aéreo' : '');
-  set('modal_note', aereo ? 'Aéreo: sem AFRMM' : 'AFRMM aplicado (só marítimo)');
-  set('c_afrmm_note', aereo ? 'AFRMM não se aplica (modal aéreo)'
+  const semAf = semAfrmm();                       // aéreo | rodoviário
+  const nomeModal = MODAIS[getModal()];
+  set('hdr_modal', semAf ? ` | Modal ${nomeModal}` : '');
+  set('modal_note', semAf ? `${nomeModal}: sem AFRMM` : 'AFRMM aplicado (só marítimo)');
+  set('c_afrmm_note', semAf ? `AFRMM não se aplica (modal ${nomeModal.toLowerCase()})`
                             : 'Auto: (frete R$ × 8%) + R$20 × nº containers');
   const afEl = document.getElementById('c_afrmm');
-  if (afEl) afEl.disabled = aereo;
+  if (afEl) afEl.disabled = semAf;
   set('tipo_venda_note', `ICMS destacado ${r.dest} | efetivo ${r.ef}`);
   document.querySelectorAll('.icms-dest-pct').forEach(e => e.textContent = r.dest);
   document.querySelectorAll('.icms-ef-pct').forEach(e => e.textContent = r.ef);
@@ -1232,7 +1237,7 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   const icmsImp = bcIcms * aliq.icms_inter;      // não é por dentro
 
   // 11. AFRMM do item = AFRMM TOTAL do processo (8% × frete R$ + R$20 × nº containers)
-  //     rateado por FOB (prop). R$20 é por CONTAINER, não por item. Aéreo = 0.
+  //     rateado por FOB (prop). R$20 é por CONTAINER, não por item. Aéreo/rodoviário = 0.
   const afrmmItem   = afrmmTotalProcesso() * prop;
 
   // Custos fixos por container; Despachante/Siscomex rateados por FOB; Dif.Frete 2,0% do frete do item

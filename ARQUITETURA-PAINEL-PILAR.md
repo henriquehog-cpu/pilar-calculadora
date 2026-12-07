@@ -596,12 +596,14 @@ presumida 44.482,15, IRPJ 6.672,32, CSLL 4.003,39, adicional 0 — batem. Real c
 diff zero (só ramos guardados por `regime==='presumido'`). **Fase 2 levou o regime ao
 motor do processo (`calc.js`/`calc-processo.js`) — ver §5.**
 
-**Modal (Marítimo | Aéreo) — só na Calculadora (`index.html`):** select `#modal` no card
-"Informações do Processo" (antes do frete), valores `'maritimo'` (padrão) | `'aereo'`, lido
-por `getModal()`. Persistido em `getSimState().modal`; sim legada sem o campo →
-`'maritimo'` no `applySimState` (diff zero). **AFRMM é tributo só do marítimo:** a fórmula
+**Modal (Marítimo | Aéreo | Rodoviário) — só na Calculadora (`index.html`):** select `#modal`
+no card "Informações do Processo" (antes do frete), valores `'maritimo'` (padrão) | `'aereo'` |
+`'rodoviario'` (mapa `MODAIS` valor→rótulo), lido por `getModal()` (valor fora do mapa →
+`'maritimo'`). `semAfrmm()` = modal ≠ marítimo. Persistido em `getSimState().modal`; sim legada
+sem o campo (ou valor desconhecido) → `'maritimo'` no `applySimState` (diff zero). **AFRMM é
+tributo só do marítimo** (aéreo e rodoviário/terrestre = 0, mesmo tratamento): a fórmula
 vive SÓ em `afrmmDe(freteRS, nContainers)` (marítimo = 8% × frete R$ + **R$20 × nº de
-containers**; aéreo = **0**), via `afrmmTotalProcesso()` = `afrmmDe(freteRSProcesso(),
+containers**; aéreo/rodoviário = **0** via `semAfrmm()`), via `afrmmTotalProcesso()` = `afrmmDe(freteRSProcesso(),
 totalContainersProcesso())` — `totalContainersProcesso()` lê `#n_containers` (fallback sim
 legada: Σ frações dos itens preenchidos; vazio → 1) e `freteRSProcesso()` = frete/container ×
 containers × dólar. Um ÚNICO total alimenta os três pontos — `updateAFRMM()` (campo `c_afrmm`
@@ -611,9 +613,12 @@ por FOB**, devolvido em `r.afrmmItem` → Custo Desembaraço, `custoImpTotal`/`c
 PDF interno). Campo = Σ itens = Resumo Fiscal, sempre. AFRMM não entra no CIF nem na
 base de nenhum imposto ⇒ no aéreo o custo final cai **exatamente** o AFRMM e o PV para a
 mesma margem alvo cai junto (CIF/II/IPI/PIS/COFINS/ICMS-imp inalterados). Apresentação (em
-`aplicarRotulosTipoVenda`, início do `calcAll`): no aéreo o `c_afrmm` fica `0.00` e
-`disabled`, nota "AFRMM não se aplica (modal aéreo)", cabeçalho ganha " | Modal Aéreo"
-(`#hdr_modal`; vazio no marítimo). **Não chega ao painel** (`calc.js` segue com AFRMM sempre,
+`aplicarRotulosTipoVenda`, início do `calcAll`): no aéreo/rodoviário o `c_afrmm` fica `0.00`
+e `disabled`, nota "AFRMM não se aplica (modal aéreo|rodoviário)", `#modal_note` "<Modal>: sem
+AFRMM", cabeçalho ganha " | Modal Aéreo" / " | Modal Rodoviário" (`#hdr_modal`; vazio no
+marítimo). Rodoviário (dez/2026) validado em jsdom: marítimo e aéreo diff zero vs. HEAD (itens,
+`c_afrmm`, `total_cf`, rótulos); rodoviário = aéreo em todos os números; salvar/reabrir mantém
+o modal; sim sem `modal` reabre marítimo. **Não chega ao painel** (`calc.js` segue com AFRMM sempre,
 e ainda com o R$20 **por item** — `painel/js/calc.js` não foi alinhado).
 **Correção dez/2026 (R$20 por container):** antes o motor somava R$20 **por item** (N itens =
 R$20×N) e o campo somava R$20 uma vez — divergiam. Agora parte fixa = R$20 × nº de containers,
