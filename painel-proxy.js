@@ -604,12 +604,19 @@ const server = http.createServer((req, res) => {
   //   • VALIDA a estrutura e rejeita payload malformado SEM tocar no arquivo.
   // Assim, mesmo um chamador que esqueça uma chave (ex.: a Astrid, antes de ser
   // reapontada para as rotas de merge) nunca mais apaga as demais fatias.
+  const DADOS_CHAVES_ACEITAS = new Set(['pilar_processos', 'pilar_config', 'pilar_descricoes_di',
+                                        'pilar_demandas', 'pilar_simulacoes']);
   if (req.method === 'POST' && url === '/api/dados') {
     readBody(req).then(data => {
       // Estrutura: precisa ser objeto simples (não array, null ou primitivo).
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
         return json(res, 400, { erro: 'Esperado objeto com as chaves do dados.json' });
       }
+      // SÓ CHAVES CONHECIDAS: chave desconhecida no payload é DESCARTADA (não suja a
+      // raiz do dados.json — ex.: um processo solto mandado aqui por engano).
+      const ignoradas = Object.keys(data).filter(k => !DADOS_CHAVES_ACEITAS.has(k));
+      for (const k of ignoradas) delete data[k];
+      if (ignoradas.length) console.warn('[POST /api/dados] chaves desconhecidas ignoradas:', ignoradas.join(', '));
       // Tipos das chaves conhecidas, quando presentes (não corromper o store).
       for (const k of ['pilar_processos', 'pilar_demandas', 'pilar_simulacoes']) {
         if (k in data && !Array.isArray(data[k])) {
@@ -638,6 +645,17 @@ const server = http.createServer((req, res) => {
         const porId = new Map(antes.map(p => [String(p.id), p]));
         data.pilar_processos = data.pilar_processos.map(p =>
           (p && porId.has(String(p.id))) ? mesclarProcesso(porId.get(String(p.id)), p).proc : p);
+      }
+      // pilar_config: merge por SUB-CHAVE (1 nível). Um gravador parcial (ex.: Astrid
+      // mandando só { frete_referencia }) não apaga defaults/empresa/omie, e o painel
+      // salvando defaults não apaga o frete. Cada sub-chave enviada substitui a do disco
+      // inteira (frete_referencia vai completo → Apagar do histórico continua valendo).
+      // pilar_descricoes_di NÃO entra aqui: o painel EXCLUI códigos (diDeletar) e o
+      // merge os ressuscitaria — segue replace (o painel sempre manda o banco completo).
+      if ('pilar_config' in data) {
+        const cfgDisco = (disco.pilar_config && typeof disco.pilar_config === 'object' && !Array.isArray(disco.pilar_config))
+          ? disco.pilar_config : {};
+        data.pilar_config = { ...cfgDisco, ...data.pilar_config };
       }
       const merged = Object.assign({}, disco, data);
       salvarDados(merged);   // escrita atômica (.tmp + rename)

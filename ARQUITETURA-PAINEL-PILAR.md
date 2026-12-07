@@ -60,6 +60,8 @@ Lido por `lerDados()` (garante as chaves-array). Chaves:
   `localStorage.setItem('pilar_config')` → auto-sync → `POST /api/dados` (merge) e
   re-renderizam só `#cfg-frete-ref-body`. `freteInicialNovoProcesso` lê `.atual` para
   sugerir o frete no Novo Processo.
+  No servidor, `pilar_config` é mesclado por sub-chave no `POST /api/dados` (gravador parcial —
+  ex.: Astrid só com `frete_referencia` — não apaga `defaults`/`empresa`/`omie`).
 - `pilar_descricoes_di: {}` — descrições de DI por família/código.
 
 ### `fornecedores.json` — cadastro de fornecedores (array) [Fatia 1]
@@ -159,7 +161,7 @@ Mesma forma do Omie + `origem:'generico'`. Base de alíquotas por produto/NCM.
 |---|---|
 | `POST /omie` | Proxy da API Omie (resolve CORS); credenciais de `pilar-config.json`. |
 | `GET /api/dados` | Retorna o `dados.json` inteiro. |
-| `POST /api/dados` | **Merge defensivo BLINDADO**: parte do disco e só sobrescreve chaves presentes no payload (chave ausente = preservada); valida tipos; escrita atômica. Evita apagar fatias por omissão. `pilar_processos` presente → o ARRAY é substituído pelo do payload, mas cada processo já existente passa por `mesclarProcesso` (objeto parcial não encolhe). Loga em `gravacoes.jsonl`. |
+| `POST /api/dados` | **Merge defensivo BLINDADO**: parte do disco e só sobrescreve chaves presentes no payload (chave ausente = preservada); valida tipos; escrita atômica. Evita apagar fatias por omissão. **Só chaves conhecidas** (`pilar_processos`, `pilar_config`, `pilar_descricoes_di`, `pilar_demandas`, `pilar_simulacoes`); qualquer outra é descartada com `console.warn` (não suja a raiz). **`pilar_config` = merge por SUB-CHAVE** (`{...disco, ...payload}`, 1 nível): POST só com `frete_referencia` preserva `defaults`/`empresa`/`omie` e vice-versa; cada sub-chave enviada substitui a do disco inteira. `pilar_descricoes_di` segue **replace** de propósito (o painel exclui códigos via `diDeletar`; merge os ressuscitaria). Limpeza de lixo antigo na raiz: `node limpar_raiz_dados.js` (dry-run) / `--aplicar` (backup `dados.json.bak-<ts>` + escrita atômica). `pilar_processos` presente → o ARRAY é substituído pelo do payload, mas cada processo já existente passa por `mesclarProcesso` (objeto parcial não encolhe). Loga em `gravacoes.jsonl`. |
 | `GET/POST/DELETE /api/produtos-genericos[/:nome]` | Catálogo genérico: GET lê; POST faz merge por nome (`?modo=substituir` com guarda de encolhimento ≥20); DELETE remove 1 por nome. |
 | `GET/POST /api/catalogo-omie` | Catálogo Omie: GET lê; POST substitui o array inteiro. |
 | `GET/POST /api/fornecedores` | **[Fatia 1]** Cadastro: GET lê; POST substitui o array inteiro. |
