@@ -596,6 +596,15 @@ presumida 44.482,15, IRPJ 6.672,32, CSLL 4.003,39, adicional 0 — batem. Real c
 diff zero (só ramos guardados por `regime==='presumido'`). **Fase 2 levou o regime ao
 motor do processo (`calc.js`/`calc-processo.js`) — ver §5.**
 
+**Rateio automático de container (`ratearContainers()`, botão "⚡ Ratear containers", dez/2026):**
+na linha de ações (ao lado de "+ Adicionar Item"). Preenche a fração `#cont_<id>` de cada item
+**proporcional à QUANTIDADE** (`cont_i = N × qtd_i / Σqtd`, N = `#n_containers`), entre os itens
+válidos (qtd>0 e fob>0 — mesmo conjunto de `_validarFracoesContainer`), arredonda a 4 casas e joga
+o resto no **último** item → a soma fecha **exatamente** com N e a trava das frações libera na hora.
+Depois chama `calcAll()`. Pensado p/ aéreo com muitos itens (evita digitar fração a fração), mas
+vale p/ qualquer modal. Validado em jsdom (3 itens, N=1): soma = 1,0000, erro some. Guardas:
+sem itens válidos / N≤0 / Σqtd=0 → `alert` e não mexe.
+
 **Modelo tributário (Atual 2026 | Reforma 2027 — CBS/IBS) — Calculadora (`index.html`, dez/2026):**
 select `#reforma` (`'atual'` padrão | `'reforma'`) no card "Informações do Processo", após o Regime,
 lido por `getReforma()` (`=== 'reforma'`). Campo `#cbs_pct` (default **12%**, editável, oculto em

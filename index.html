@@ -412,6 +412,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
 <div style="margin-bottom:20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
   <button class="btn btn-p" onclick="addItemUI()">+ Adicionar Item</button>
+  <button class="btn btn-s" onclick="ratearContainers()" title="Preenche a fração de container de cada item proporcional à quantidade, fazendo a soma bater com o Nº de containers">⚡ Ratear containers</button>
   <button class="btn btn-s" id="btn-salvar-sim" onclick="saveSimulacao()">💾 Salvar Simulação</button>
   <button class="btn btn-s" onclick="_salvarComoNova()">💾 Salvar como nova</button>
   <button class="btn btn-s" onclick="toggleSimulacoes()">📋 Simulações Salvas</button>
@@ -1478,6 +1479,37 @@ function _preencherFracaoItemUnico() {
 
 function onContainersChange() {
   _preencherFracaoItemUnico();
+  calcAll();
+}
+
+// Rateio automático da fração de container por QUANTIDADE: cont_i = N × qtd_i / Σqtd.
+// Distribui entre os itens válidos (qtd>0 e fob>0, mesmo conjunto da trava), arredonda a
+// 4 casas e joga o resto no último item → a soma fecha EXATAMENTE com o Nº de containers
+// (libera a trava na hora). Pensado pro aéreo com muitos itens, mas vale pra qualquer modal.
+function ratearContainers() {
+  const N = parseFloat(document.getElementById('n_containers')?.value) || 0;
+  const validos = itemIds.filter(id => {
+    const q = parseFloat(document.getElementById('qtd_' + id)?.value) || 0;
+    const f = parseFloat(document.getElementById('fob_' + id)?.value) || 0;
+    return q > 0 && f > 0;
+  });
+  if (!validos.length) { alert('Preencha quantidade e FOB dos itens antes de ratear.'); return; }
+  if (N <= 0) { alert('Informe o Nº de containers (> 0) antes de ratear.'); return; }
+  const qtdTotal = validos.reduce((s, id) => s + (parseFloat(document.getElementById('qtd_' + id)?.value) || 0), 0);
+  if (qtdTotal <= 0) { alert('Quantidade total zerada — não dá para ratear.'); return; }
+  let acum = 0;
+  validos.forEach((id, i) => {
+    const q = parseFloat(document.getElementById('qtd_' + id)?.value) || 0;
+    let frac;
+    if (i === validos.length - 1) {
+      frac = Math.round((N - acum) * 10000) / 10000;   // último absorve o resto → soma exata
+    } else {
+      frac = Math.round((N * q / qtdTotal) * 10000) / 10000;
+      acum += frac;
+    }
+    const el = document.getElementById('cont_' + id);
+    if (el) el.value = frac;
+  });
   calcAll();
 }
 
