@@ -596,14 +596,19 @@ presumida 44.482,15, IRPJ 6.672,32, CSLL 4.003,39, adicional 0 — batem. Real c
 diff zero (só ramos guardados por `regime==='presumido'`). **Fase 2 levou o regime ao
 motor do processo (`calc.js`/`calc-processo.js`) — ver §5.**
 
-**Rateio automático de container (`ratearContainers()`, botão "⚡ Ratear containers", dez/2026):**
-na linha de ações (ao lado de "+ Adicionar Item"). Preenche a fração `#cont_<id>` de cada item
-**proporcional à QUANTIDADE** (`cont_i = N × qtd_i / Σqtd`, N = `#n_containers`), entre os itens
-válidos (qtd>0 e fob>0 — mesmo conjunto de `_validarFracoesContainer`), arredonda a 4 casas e joga
-o resto no **último** item → a soma fecha **exatamente** com N e a trava das frações libera na hora.
-Depois chama `calcAll()`. Pensado p/ aéreo com muitos itens (evita digitar fração a fração), mas
-vale p/ qualquer modal. Validado em jsdom (3 itens, N=1): soma = 1,0000, erro some. Guardas:
-sem itens válidos / N≤0 / Σqtd=0 → `alert` e não mexe.
+**Rateio automático de container (`ratearContainers()`, dez/2026):** na linha de ações, um `<select>`
+`#rateio_base` (Peso / FOB / Quantidade) + botão "⚡ Ratear". Preenche a fração `#cont_<id>` de cada
+item válido (qtd>0 e fob>0 — conjunto de `_validarFracoesContainer`) pela base escolhida:
+`peso` → `N × peso_i/Σpeso` (ideal p/ **frete aéreo**; exige `#peso_<id>` em TODOS os válidos, senão
+`alert` e não calcula — fallback FOB/Qtd); `fob` → `N × (qtd_i×fob_i)/ΣFOB` (valor, base histórica);
+`qtd` → `N × qtd_i/Σqtd`. Arredonda a 4 casas e joga o resto no **último** item → soma fecha
+**exatamente** com N (= `#n_containers`) e a trava libera; depois `calcAll()`. Campo **Peso (kg)**
+opcional por item (`#peso_<id>`, no acordeão ao lado da Fração; só alimenta o rateio por peso, não
+entra no motor) — persistido em `getSimState().items[].peso`. Validado em jsdom (3 itens, N=1): as
+três bases somam 1,0000 e dão distribuições bem diferentes (peso 0,20/0,13/0,66; fob 0,20/0,57/0,23;
+qtd 0,67/0,06/0,28); peso sem preencher → alerta. Guardas: sem itens válidos / N≤0 / base zerada →
+`alert`. Motivação: em embarque aéreo o frete é por peso/cubagem — ratear por FOB faz o frete/kg
+variar demais entre itens (ex.: R$1–93/kg num mesmo embarque), distorcendo o custo por item.
 
 **Modelo tributário (Atual 2026 | Reforma 2027 — CBS/IBS) — Calculadora (`index.html`, dez/2026):**
 select `#reforma` (`'atual'` padrão | `'reforma'`) no card "Informações do Processo", após o Regime,

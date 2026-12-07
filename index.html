@@ -412,7 +412,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 
 <div style="margin-bottom:20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
   <button class="btn btn-p" onclick="addItemUI()">+ Adicionar Item</button>
-  <button class="btn btn-s" onclick="ratearContainers()" title="Preenche a fração de container de cada item proporcional à quantidade, fazendo a soma bater com o Nº de containers">⚡ Ratear containers</button>
+  <span style="display:inline-flex;align-items:center;gap:6px">
+    <select id="rateio_base" title="Base do rateio automático da fração de container" style="padding:7px 8px;border:1px solid var(--border);border-radius:8px">
+      <option value="peso">Ratear por Peso (aéreo)</option>
+      <option value="fob">Ratear por FOB (valor)</option>
+      <option value="qtd">Ratear por Quantidade</option>
+    </select>
+    <button class="btn btn-s" onclick="ratearContainers()" title="Preenche a fração de container de cada item pela base escolhida, fazendo a soma bater com o Nº de containers">⚡ Ratear</button>
+  </span>
   <button class="btn btn-s" id="btn-salvar-sim" onclick="saveSimulacao()">💾 Salvar Simulação</button>
   <button class="btn btn-s" onclick="_salvarComoNova()">💾 Salvar como nova</button>
   <button class="btn btn-s" onclick="toggleSimulacoes()">📋 Simulações Salvas</button>
@@ -678,6 +685,7 @@ function getSimState() {
       qtd:    n('qtd_'   + id),
       fob:    n('fob_'   + id),
       cont:   n('cont_'  + id),
+      peso:   n('peso_'  + id),
       frod:   n('frod_'  + id),
       margem: n('margem_'+ id),
       // PV manual: preserva o preço de venda fixado pelo usuário (senão o load recalcula
@@ -734,6 +742,7 @@ function applySimState(state) {
     set('qtd_'   + id, it.qtd);
     set('fob_'   + id, it.fob);
     set('cont_'  + id, it.cont || 1);
+    set('peso_'  + id, it.peso != null && it.peso !== '' && it.peso !== 0 ? it.peso : '');
     set('frod_'  + id, it.frod);
     set('margem_'+ id, it.margem ?? 20);
     // PV USD: restaura o PV manual salvo (pv_manual + pvusd válidos) para não recalcular
@@ -1482,11 +1491,15 @@ function onContainersChange() {
   calcAll();
 }
 
-// Rateio automático da fração de container por QUANTIDADE: cont_i = N × qtd_i / Σqtd.
-// Distribui entre os itens válidos (qtd>0 e fob>0, mesmo conjunto da trava), arredonda a
-// 4 casas e joga o resto no último item → a soma fecha EXATAMENTE com o Nº de containers
-// (libera a trava na hora). Pensado pro aéreo com muitos itens, mas vale pra qualquer modal.
+// Rateio automático da fração de container, base escolhida em #rateio_base:
+//   peso → cont_i = N × peso_i / Σpeso  (ideal p/ frete aéreo; exige peso em TODOS os itens)
+//   fob  → cont_i = N × (qtd_i×fob_i) / ΣFOB   (valor — base histórica)
+//   qtd  → cont_i = N × qtd_i / Σqtd
+// Distribui entre os itens válidos (qtd>0 e fob>0, mesmo conjunto da trava), arredonda a 4
+// casas e joga o resto no último item → soma fecha EXATAMENTE com o Nº de containers (libera a
+// trava). Se a base for "peso" e faltar peso em algum item, avisa e NÃO calcula (fallback: FOB/Qtd).
 function ratearContainers() {
+  const base = document.getElementById('rateio_base')?.value || 'fob';
   const N = parseFloat(document.getElementById('n_containers')?.value) || 0;
   const validos = itemIds.filter(id => {
     const q = parseFloat(document.getElementById('qtd_' + id)?.value) || 0;
@@ -1495,16 +1508,31 @@ function ratearContainers() {
   });
   if (!validos.length) { alert('Preencha quantidade e FOB dos itens antes de ratear.'); return; }
   if (N <= 0) { alert('Informe o Nº de containers (> 0) antes de ratear.'); return; }
-  const qtdTotal = validos.reduce((s, id) => s + (parseFloat(document.getElementById('qtd_' + id)?.value) || 0), 0);
-  if (qtdTotal <= 0) { alert('Quantidade total zerada — não dá para ratear.'); return; }
+
+  const q   = id => parseFloat(document.getElementById('qtd_'  + id)?.value) || 0;
+  const fob = id => parseFloat(document.getElementById('fob_'  + id)?.value) || 0;
+  const pes = id => parseFloat(document.getElementById('peso_' + id)?.value) || 0;
+
+  // peso list — valida que todos têm peso
+  if (base === 'peso') {
+    const semPeso = validos.filter(id => pes(id) <= 0).length;
+    if (semPeso > 0) {
+      alert('Rateio por peso: ' + semPeso + ' item(ns) estão sem peso (kg). Preencha o peso de todos, '
+            + 'ou escolha "Ratear por FOB" / "por Quantidade".');
+      return;
+    }
+  }
+  const peso = id => (base === 'peso' ? pes(id) : base === 'fob' ? q(id) * fob(id) : q(id));
+  const total = validos.reduce((s, id) => s + peso(id), 0);
+  if (total <= 0) { alert('Base do rateio zerada — não dá para ratear.'); return; }
+
   let acum = 0;
   validos.forEach((id, i) => {
-    const q = parseFloat(document.getElementById('qtd_' + id)?.value) || 0;
     let frac;
     if (i === validos.length - 1) {
       frac = Math.round((N - acum) * 10000) / 10000;   // último absorve o resto → soma exata
     } else {
-      frac = Math.round((N * q / qtdTotal) * 10000) / 10000;
+      frac = Math.round((N * peso(id) / total) * 10000) / 10000;
       acum += frac;
     }
     const el = document.getElementById('cont_' + id);
@@ -1935,6 +1963,10 @@ function itemHTML(id) {
         <div class="field">
           <label>Fração de container</label>
           <input type="number" id="cont_${id}" value="1" min="0" step="0.1" oninput="calcAll()">
+        </div>
+        <div class="field">
+          <label>Peso (kg) <span style="font-weight:400;color:var(--cinza-med)">opcional</span></label>
+          <input type="number" id="peso_${id}" step="0.1" min="0" placeholder="—" title="Usado só pelo botão Ratear por Peso (frete aéreo). Opcional.">
         </div>
         <!-- Frete rodoviário agora é único no processo (Custos Fixos). O input por
              item permanece oculto, alimentando o motor; é propagado por propagarFrod(). -->
