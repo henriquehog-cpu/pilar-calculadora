@@ -596,6 +596,35 @@ presumida 44.482,15, IRPJ 6.672,32, CSLL 4.003,39, adicional 0 — batem. Real c
 diff zero (só ramos guardados por `regime==='presumido'`). **Fase 2 levou o regime ao
 motor do processo (`calc.js`/`calc-processo.js`) — ver §5.**
 
+**Modelo tributário (Atual 2026 | Reforma 2027 — CBS/IBS) — Calculadora (`index.html`, dez/2026):**
+select `#reforma` (`'atual'` padrão | `'reforma'`) no card "Informações do Processo", após o Regime,
+lido por `getReforma()` (`=== 'reforma'`). Campo `#cbs_pct` (default **12%**, editável, oculto em
+`#cbs_wrap` quando atual; `getCbs()` → fração) alimenta a CBS. `onReformaChange()` mostra/oculta o
+campo e recalcula. **`'atual'` = motor idêntico ao anterior (diff zero, validado em jsdom contra
+HEAD: FOB/CIF/impostos/custo/venda/lucro/margem e o texto do Resumo Fiscal batem).** Em `'reforma'`,
+dentro do `calcItem`:
+- **Importação:** `pisImp = cofImp = 0`; `ipiEf = 0` (IPI zera em 2027, salvo ZFM fora de escopo);
+  `cbsImp = (cifRS + ii) × cbs` (**base CIF+II, por fora**); `ibsImp = (cifRS+ii) × 0,1%` —
+  **informativo**, não entra no custo (como o ICMS-imp). `totalValAdu = cifRS + ii + ipi + pisImp +
+  cofImp + cbsImp`. ICMS-Importação segue informativo (transição, mantido).
+- **Crédito:** CBS é não-cumulativa → **credita SEMPRE** (`credTotal = cbsImp` no Real **e** no
+  Presumido). Fora da reforma, mantém a regra atual (só o Real credita PIS/COFINS/IPI). Efeito: no
+  Presumido 2027 o custo final cai vs. hoje (passa a creditar).
+- **Venda:** `pisV = cofV = 0`; `cbsV = bcV × cbs` (substitui PIS/COFINS de saída, mesma alíquota);
+  `ipiV = 0`; **ICMS de venda mantido** (`icmsEf`, reg. especial — IBS de saída só pega tração de
+  2029 em diante). PV sobe para manter a margem alvo (CBS 12% > PIS/COFINS 3,65%).
+- **Resumo Fiscal / anexo da cotação (`resumoFiscalCorpo`, `cotacaoCustosHtml`):** quando
+  `t.reforma`, a seção Importação troca IPI/PIS/COFINS por **CBS Importação** + **IBS (0,1%
+  informativo)**; o bloco de créditos vira **Crédito CBS**; a Venda troca PIS/COFINS por **CBS
+  Venda**; o "Resumo por NCM" usa colunas CIF/II/CBS/IBS(inf)/ICMS-imp(inf), Total = II+CBS. Badge
+  do card ganha "· Reforma 2027". `importacaoCreditos(t)` devolve `credCBS` quando `t.reforma`.
+- **Persistência:** `getSimState()` grava `reforma` (`'atual'|'reforma'`) e `cbs_pct`; `applySimState`
+  restaura e ajusta a visibilidade de `#cbs_wrap` (sim legada sem o campo → `'atual'`, diff zero).
+
+**Pendência:** Painel (`calc.js`/`calc-processo.js`/`painel.html`) ainda **não** tem o modelo Reforma
+— etapa 2, após validação das alíquotas com o contador. Base CBS = CIF+II por fora e crédito no
+Presumido são escolhas a confirmar com o contador (alíquota editável).
+
 **Modal (Marítimo | Aéreo | Rodoviário) — só na Calculadora (`index.html`):** select `#modal`
 no card "Informações do Processo" (antes do frete), valores `'maritimo'` (padrão) | `'aereo'` |
 `'rodoviario'` (mapa `MODAIS` valor→rótulo), lido por `getModal()` (valor fora do mapa →

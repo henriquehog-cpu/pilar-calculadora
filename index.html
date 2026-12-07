@@ -300,6 +300,19 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <span class="note">Presumido não credita importação; IRPJ/CSLL sobre base presumida</span>
       </div>
       <div class="field">
+        <label>Modelo tributário</label>
+        <select id="reforma" onchange="onReformaChange()">
+          <option value="atual">Atual (2026)</option>
+          <option value="reforma">Reforma (2027) — CBS/IBS</option>
+        </select>
+        <span class="note" id="reforma_note">2027: PIS/COFINS → CBS; IPI → 0; IBS 0,1% informativo; ICMS mantido</span>
+      </div>
+      <div class="field" id="cbs_wrap" style="display:none">
+        <label>Alíquota CBS (%)</label>
+        <input type="number" id="cbs_pct" value="12" step="0.1" min="0" max="100" oninput="calcAll()">
+        <span class="note">Importação (base CIF + II) e venda. Crédito sempre (não-cumulativo).</span>
+      </div>
+      <div class="field">
         <label>Tipo de venda</label>
         <select id="tipo_venda" onchange="calcAll()">
           <option value="interestadual">Interestadual</option>
@@ -645,6 +658,8 @@ function getSimState() {
     n_containers:  n('n_containers'),
     comissao:      n('comissao'),
     regime:        getRegime(),
+    reforma:       getReforma() ? 'reforma' : 'atual',
+    cbs_pct:       n('cbs_pct'),
     tipo_venda:    getTipoVenda(),
     modal:         getModal(),
     c_siscomex:    n('c_siscomex'),
@@ -687,6 +702,10 @@ function applySimState(state) {
   // Regime: sim legada (sem o campo) → 'real' para reproduzir o resultado original
   // (o motor anterior creditava importação e apurava IRPJ/CSLL sobre lucro efetivo).
   set('regime',         state.regime || 'real');
+  // Modelo tributário: sim legada (sem o campo) → 'atual' (motor de sempre, diff zero).
+  set('reforma',        state.reforma === 'reforma' ? 'reforma' : 'atual');
+  set('cbs_pct',        state.cbs_pct != null && state.cbs_pct !== '' ? state.cbs_pct : 12);
+  { const _w = document.getElementById('cbs_wrap'); if (_w) _w.style.display = getReforma() ? '' : 'none'; }
   // Tipo de venda: sim legada (sem o campo) → 'interestadual' (comportamento anterior, diff zero).
   set('tipo_venda',     state.tipo_venda === 'interna' ? 'interna' : 'interestadual');
   // Modal: sim legada (sem o campo) ou valor desconhecido → 'maritimo' (AFRMM como sempre, diff zero).
@@ -1038,6 +1057,19 @@ function n(id) { return parseFloat(document.getElementById(id)?.value) || 0; }
 // para preservar seus resultados (diff zero). 'real' reproduz o motor anterior.
 function getRegime() { return document.getElementById('regime')?.value || 'presumido'; }
 
+// Modelo tributário: 'atual' (2026, histórico) | 'reforma' (2027, CBS/IBS). Default 'atual'
+// → motor idêntico ao anterior (diff zero). Em 'reforma': PIS/COFINS de importação e de venda
+// são substituídos pela CBS (alíquota do campo #cbs_pct, base importação = CIF+II), IPI→0,
+// IBS-Importação 0,1% informativo (não entra no custo), ICMS mantido. CBS é não-cumulativa →
+// credita SEMPRE (Real e Presumido), diferente do PIS/COFINS de hoje.
+function getReforma() { return document.getElementById('reforma')?.value === 'reforma'; }
+function getCbs()     { return (parseFloat(document.getElementById('cbs_pct')?.value) || 12) / 100; }
+function onReformaChange() {
+  const on = getReforma();
+  const w = document.getElementById('cbs_wrap'); if (w) w.style.display = on ? '' : 'none';
+  calcAll();
+}
+
 // Modal do transporte internacional: 'maritimo' (padrão/histórico) | 'aereo' | 'rodoviario'.
 // AFRMM é tributo SÓ do modal marítimo → no aéreo e no rodoviário = 0 em todos os pontos (afrmmDe).
 const MODAIS = { maritimo: 'Marítimo', aereo: 'Aéreo', rodoviario: 'Rodoviário' };
@@ -1223,13 +1255,19 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   const cifRS    = fobItem * dolar + freteRS;     // Total FOB R$ + Frete Internacional R$
 
   // 4-7. Impostos sobre o CIF (base = CIF em todos)
+  // Reforma 2027: PIS/COFINS-imp → CBS-imp (base CIF+II); IPI → 0; IBS 0,1% informativo.
+  const reforma = getReforma();
+  const cbs     = getCbs();
   const ii     = cifRS * aliq.ii;
-  const ipi    = cifRS * aliq.ipi;               // base = CIF (não CIF+II)
-  const pisImp = cifRS * aliq.pis_imp;           // base = CIF
-  const cofImp = cifRS * aliq.cof_imp;           // base = CIF
+  const ipiEf  = reforma ? 0 : aliq.ipi;         // IPI zera em 2027 (salvo ZFM, fora de escopo)
+  const ipi    = cifRS * ipiEf;                  // base = CIF (não CIF+II)
+  const pisImp = reforma ? 0 : cifRS * aliq.pis_imp;   // base = CIF (extinto em 2027)
+  const cofImp = reforma ? 0 : cifRS * aliq.cof_imp;   // base = CIF (extinto em 2027)
+  const cbsImp = reforma ? (cifRS + ii) * cbs : 0;     // CBS-Importação (base CIF+II)
+  const ibsImp = reforma ? (cifRS + ii) * 0.001 : 0;   // IBS 0,1% — informativo, fora do custo
 
   // 8. Total Valor Aduaneiro (sem ICMS — Lucro Real crédita ICMS na importação)
-  const totalValAdu = cifRS + ii + ipi + pisImp + cofImp;
+  const totalValAdu = cifRS + ii + ipi + pisImp + cofImp + cbsImp;
 
   // 9-10. BC ICMS e ICMS importação (informativo — NÃO por dentro, NÃO entra no custo)
   const siscomexRat = n('c_siscomex') * prop;
@@ -1267,7 +1305,12 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   const credIPI    = ipi;
   const credPIS    = pisImp;
   const credCOFINS = cofImp;
-  const credTotal  = (regime === 'presumido') ? 0 : (credIPI + credPIS + credCOFINS);
+  const credCBS    = cbsImp;
+  // Reforma: CBS é não-cumulativa → credita SEMPRE (Real e Presumido). Fora da reforma,
+  // mantém a regra atual (só o Real credita PIS/COFINS/IPI de importação).
+  const credTotal  = reforma
+    ? credCBS
+    : ((regime === 'presumido') ? 0 : (credIPI + credPIS + credCOFINS));
 
   // 14-15. Custo Importação Final e Unitário (igual à col45 e col46 da planilha)
   //        oplogItem INCLUIDO (planilha inclui oplog no custo unitário)
@@ -1291,12 +1334,13 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
     pv = custoImpUnit / Math.max(0.001, 1 - margem); // estimativa inicial
     for (let _i = 0; _i < 300; _i++) {
       const _com    = pv * comissaoPct;
-      const _ipiV   = pv * aliq.ipi / (1 + aliq.ipi);
+      const _ipiV   = pv * ipiEf / (1 + ipiEf);              // 0 em reforma
       const _icmsEf = pv * icmsEfRate(aliq);                 // [A] BC usa icmsEf (1,5% inter | 14% interna MG)
       const _bcV    = Math.max(0, pv - _ipiV - _icmsEf);    // [A] BC = PV − IPI − icmsEf
-      const _pisV   = _bcV * aliq.pis_venda;
-      const _cofV   = _bcV * aliq.cof_venda;
-      const _o24    = custoImpUnit + _com + _pisV + _cofV + _icmsEf + _ipiV;  // [B] oplog já incluído no custoImpUnit
+      const _pisV   = reforma ? 0 : _bcV * aliq.pis_venda;
+      const _cofV   = reforma ? 0 : _bcV * aliq.cof_venda;
+      const _cbsV   = reforma ? _bcV * cbs : 0;              // CBS de venda substitui PIS/COFINS
+      const _o24    = custoImpUnit + _com + _pisV + _cofV + _cbsV + _icmsEf + _ipiV;  // [B] oplog já incluído no custoImpUnit
       const _o26    = pv - _o24;                             // lucro unitário antes IR
       // Base do IRPJ/CSLL por unidade: REAL = lucro efetivo (o26); PRESUMIDO = 8% do PV
       // (base presumida = 8% da receita bruta; por unidade = pv×8%). CSLL usa a mesma
@@ -1316,15 +1360,16 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
 
   // ── Impostos finais calculados com PV convergido ──────────────────────────
   const com     = pv * comissaoPct;
-  const ipiV    = pv * aliq.ipi / (1 + aliq.ipi);            // IPI venda
+  const ipiV    = pv * ipiEf / (1 + ipiEf);                  // IPI venda (0 em reforma)
   const icmsEf  = pv * icmsEfRate(aliq);                      // ICMS efetivo (1,5% inter | 14% interna MG)
   // [A] BC PIS/COFINS = PV − IPI − icmsEf (efetivo), espelho de O27 da planilha
   const bcVenda = Math.max(0, pv - ipiV - icmsEf);
-  const pisV    = bcVenda * aliq.pis_venda;
-  const cofV    = bcVenda * aliq.cof_venda;
+  const pisV    = reforma ? 0 : bcVenda * aliq.pis_venda;
+  const cofV    = reforma ? 0 : bcVenda * aliq.cof_venda;
+  const cbsV    = reforma ? bcVenda * cbs : 0;               // CBS de venda (débito) — substitui PIS/COFINS
 
   // [B] O24 = custo total unitário antes da nota (oplog já dentro do custoImpUnit)
-  const o24 = custoImpUnit + com + pisV + cofV + icmsEf + ipiV;
+  const o24 = custoImpUnit + com + pisV + cofV + cbsV + icmsEf + ipiV;
   // [C] O26 = lucro unitário antes IR; base = o26 × qtd (lucro bruto total do item)
   const o26       = pv - o24;
   // [C] Base do IRPJ/CSLL (total do item):
@@ -1351,11 +1396,11 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
 
   return {
     qtd, fob, fobItem, prop, freteRat, cifRS,
-    ii, ipi, pisImp, cofImp, icmsImp,
-    cfRat, frodTotal, credTotal, afrmmItem,
+    ii, ipi, pisImp, cofImp, icmsImp, cbsImp, ibsImp,
+    cfRat, frodTotal, credTotal, credCBS, afrmmItem,
     custoImpTotal, custoImpUnit,
     pv, pvUSD: pv / dolar, pvTotal: pv * qtd,
-    com, ipiV, pisV, cofV, icmsEf, csll, ir, irAdic,
+    com, ipiV, pisV, cofV, cbsV, icmsEf, csll, ir, irAdic,
     custoOpTotal: custoOpUnitVal * qtd,
     lucroUnit, lucroTotal: lucroUnit * qtd,
     margemReal
@@ -1475,9 +1520,10 @@ function calcAll() {
   // Os valores saem do r de cada item; os rateios (Siscomex/Despachante por FOB, custos
   // por container) repetem EXATAMENTE as fórmulas do calcItem, sem recalcular imposto.
   const t = {
-    n:0, ii:0, ipi:0, pisImp:0, cofImp:0, icmsImp:0, afrmm:0, siscomex:0, difFrete:0,
+    n:0, ii:0, ipi:0, pisImp:0, cofImp:0, cbsImp:0, ibsImp:0, icmsImp:0, afrmm:0, siscomex:0, difFrete:0,
     despachante:0, agente:0, armazenagem:0, capatazia:0, oplog:0, frod:0,
-    icmsEf:0, pisV:0, cofV:0, csll:0, ir:0, irAdic:0, com:0
+    icmsEf:0, pisV:0, cofV:0, cbsV:0, csll:0, ir:0, irAdic:0, com:0,
+    reforma: getReforma()
   };
   const tItens = [];   // importação por item (com NCM) → "Resumo por NCM" da cotação
   const cSisc = n('c_siscomex'), cDesp = n('c_despachante'), cAgen = n('c_agente');
@@ -1489,7 +1535,7 @@ function calcAll() {
     if (r) {
       sFob      += r.fobItem;
       sCif      += r.cifRS;
-      sImp      += r.ii + r.ipi + r.pisImp + r.cofImp + r.icmsImp;
+      sImp      += r.ii + r.ipi + r.pisImp + r.cofImp + r.cbsImp + r.icmsImp;
       sCustoImp += r.custoImpTotal;
       sVenda    += r.pvTotal;
       sLucro    += r.lucroTotal;
@@ -1501,9 +1547,10 @@ function calcAll() {
       t.n++;
       t.ii     += r.ii;      t.ipi    += r.ipi;      t.pisImp += r.pisImp;
       t.cofImp += r.cofImp;  t.icmsImp += r.icmsImp;
+      t.cbsImp += r.cbsImp;  t.ibsImp += r.ibsImp;
       tItens.push({ ncm: (document.getElementById('ncm_' + id)?.value || '').trim(),
                     cifRS: r.cifRS, ii: r.ii, ipi: r.ipi, pisImp: r.pisImp,
-                    cofImp: r.cofImp, icmsImp: r.icmsImp });
+                    cofImp: r.cofImp, icmsImp: r.icmsImp, cbsImp: r.cbsImp, ibsImp: r.ibsImp });
       t.afrmm       += r.afrmmItem;             // rateio por FOB do AFRMM total (Σ = total; aéreo = 0)
       t.difFrete    += freteRSi * 0.025;        // 2,5% do frete R$ do item
       t.siscomex    += cSisc * r.prop;          // rateio por FOB
@@ -1516,6 +1563,7 @@ function calcAll() {
       // Venda: icmsEf/pisV/cofV/com são UNITÁRIOS no r → × qtd (critério do npCalcResultado);
       // csll/ir/irAdic já vêm totais do item.
       t.icmsEf += r.icmsEf * r.qtd;  t.pisV += r.pisV * r.qtd;  t.cofV += r.cofV * r.qtd;
+      t.cbsV   += r.cbsV   * r.qtd;
       t.com    += r.com    * r.qtd;
       t.csll   += r.csll;            t.ir   += r.ir;            t.irAdic += r.irAdic;
     }
@@ -1570,10 +1618,17 @@ function calcAll() {
 // Créditos recuperáveis SÓ no Lucro Real; no Presumido = 0 e custo bruto = custo final.
 function importacaoCreditos(t) {
   const presumido = getRegime() === 'presumido';
+  // Reforma 2027: o único crédito de importação é a CBS (não-cumulativa, credita nos dois
+  // regimes). PIS/COFINS/IPI de importação não existem mais.
+  if (t.reforma) {
+    const credCBS = t.cbsImp || 0;
+    return { presumido, reforma: true, credPIS: 0, credCOF: 0, credIPI: 0, credCBS,
+             custoBruto: t.custoFinal + credCBS };
+  }
   const credPIS = presumido ? 0 : t.pisImp;
   const credCOF = presumido ? 0 : t.cofImp;
   const credIPI = presumido ? 0 : t.ipi;
-  return { presumido, credPIS, credCOF, credIPI,
+  return { presumido, reforma: false, credPIS, credCOF, credIPI, credCBS: 0,
            custoBruto: t.custoFinal + credPIS + credCOF + credIPI };
 }
 
@@ -1591,10 +1646,11 @@ function resumoFiscalCorpo(t) {
 
   // Créditos recuperáveis SÓ no Lucro Real. No Presumido, PIS/COFINS/IPI de importação
   // ficam no custo (não creditam) → créditos = 0 e custo bruto = custo final.
-  const { credPIS, credCOF, credIPI, custoBruto } = importacaoCreditos(t);
+  const { credPIS, credCOF, credIPI, credCBS, custoBruto } = importacaoCreditos(t);
+  const reforma = !!t.reforma;
 
   const irTotal     = t.ir + t.irAdic;
-  const totImpVenda = t.icmsEf + t.pisV + t.cofV + t.csll + irTotal + t.com;
+  const totImpVenda = t.icmsEf + t.pisV + t.cofV + t.cbsV + t.csll + irTotal + t.com;
   const sinalCls    = t.lucro >= 0 ? 'rf-pos' : 'rf-neg';
 
   const row  = (lbl, val, cls = '') =>
@@ -1602,15 +1658,36 @@ function resumoFiscalCorpo(t) {
   const sep  = '<div class="rf-sep"></div>';
   const titl = x => `<div class="rf-group-title">${x}</div>`;
 
+  // Impostos de importação — a reforma troca IPI/PIS/COFINS pela CBS e mostra o IBS informativo.
+  const impImpRows = reforma
+    ? `${row('II',  R(t.ii))}
+       ${row('CBS Importação', R(t.cbsImp))}
+       ${row('IBS Importação (0,1% informativo, sem recolhimento)', R(t.ibsImp), 'rf-info')}
+       ${row('ICMS Importação (informativo, fora do custo)', R(t.icmsImp), 'rf-info')}`
+    : `${row('II',  R(t.ii))}
+       ${row('IPI Importação',    R(t.ipi))}
+       ${row('PIS Importação',    R(t.pisImp))}
+       ${row('COFINS Importação', R(t.cofImp))}
+       ${row('ICMS Importação (informativo, fora do custo)', R(t.icmsImp), 'rf-info')}`;
+
+  const credRows = reforma
+    ? row('Crédito CBS', '− ' + R(credCBS), 'rf-credit')
+    : `${row('Crédito PIS',    '− ' + R(credPIS), 'rf-credit')}
+       ${row('Crédito COFINS', '− ' + R(credCOF), 'rf-credit')}
+       ${row('Crédito IPI',    '− ' + R(credIPI), 'rf-credit')}`;
+
+  const vendaTribRows = reforma
+    ? `${row('ICMS Efetivo (' + icmsRotulos().ef + ')',  R(t.icmsEf))}
+       ${row('CBS Venda',             R(t.cbsV))}`
+    : `${row('ICMS Efetivo (' + icmsRotulos().ef + ')',  R(t.icmsEf))}
+       ${row('PIS Venda',             R(t.pisV))}
+       ${row('COFINS Venda',          R(t.cofV))}`;
+
   return `
-        ${titl('Importação')}
+        ${titl('Importação' + (reforma ? ' — Reforma 2027 (CBS/IBS)' : ''))}
         ${row('CIF Total USD',     U(t.cifUSD))}
         ${row('CIF Total R$',      R(t.cifBRL))}
-        ${row('II',                R(t.ii))}
-        ${row('IPI Importação',    R(t.ipi))}
-        ${row('PIS Importação',    R(t.pisImp))}
-        ${row('COFINS Importação', R(t.cofImp))}
-        ${row('ICMS Importação (informativo, fora do custo)', R(t.icmsImp), 'rf-info')}
+        ${impImpRows}
         ${row('AFRMM',             R(t.afrmm))}
         ${row('Siscomex',          R(t.siscomex))}
         ${row('Dif. Frete Intl',   R(t.difFrete))}
@@ -1622,17 +1699,13 @@ function resumoFiscalCorpo(t) {
         ${row('Frete Rodoviário',  R(t.frod))}
         ${sep}
         ${row('Custo Bruto Total', R(custoBruto), 'rf-bold')}
-        ${row('Crédito PIS',       '− ' + R(credPIS), 'rf-credit')}
-        ${row('Crédito COFINS',    '− ' + R(credCOF), 'rf-credit')}
-        ${row('Crédito IPI',       '− ' + R(credIPI), 'rf-credit')}
+        ${credRows}
         ${sep}
         ${row('Custo Final',       R(t.custoFinal), 'rf-final')}
 
         ${titl('Venda')}
         ${row('NF Total R$',          R(t.nfTotal))}
-        ${row('ICMS Efetivo (' + icmsRotulos().ef + ')',  R(t.icmsEf))}
-        ${row('PIS Venda',            R(t.pisV))}
-        ${row('COFINS Venda',         R(t.cofV))}
+        ${vendaTribRows}
         ${row('CSLL',                 R(t.csll))}
         ${row('IR',                   R(irTotal))}
         ${row('Comissão',             R(t.com))}
@@ -1659,7 +1732,7 @@ function renderResumoFiscal(t) {
     <div class="card">
       <div class="card-hd tq" style="display:flex;justify-content:space-between;align-items:center">
         <span>📊 Resumo Fiscal</span>
-        <span style="font-size:12px;font-weight:600">${presumido ? 'Lucro Presumido' : 'Lucro Real'}</span>
+        <span style="font-size:12px;font-weight:600">${presumido ? 'Lucro Presumido' : 'Lucro Real'}${t.reforma ? ' · Reforma 2027' : ''}</span>
       </div>
       <div class="card-bd">${resumoFiscalCorpo(t)}      </div>
     </div>`;
@@ -2407,22 +2480,47 @@ function cotacaoCustosHtml() {
     </div>`;
 
   // Resumo por NCM: agrupa os itens pelo NCM (ordem da 1ª ocorrência) e soma a importação.
+  const reforma = !!t.reforma;
   const grupos = new Map();
   f.itens.forEach(it => {
     const k = it.ncm || 'Sem NCM';
-    const g = grupos.get(k) || { ncm: k, n: 0, cifRS: 0, ii: 0, ipi: 0, pisImp: 0, cofImp: 0, icmsImp: 0 };
+    const g = grupos.get(k) || { ncm: k, n: 0, cifRS: 0, ii: 0, ipi: 0, pisImp: 0, cofImp: 0, icmsImp: 0, cbsImp: 0, ibsImp: 0 };
     g.n++; g.cifRS += it.cifRS; g.ii += it.ii; g.ipi += it.ipi;
     g.pisImp += it.pisImp; g.cofImp += it.cofImp; g.icmsImp += it.icmsImp;
+    g.cbsImp += it.cbsImp || 0; g.ibsImp += it.ibsImp || 0;
     grupos.set(k, g);
   });
-  const imp = g => g.ii + g.ipi + g.pisImp + g.cofImp + g.icmsImp;
   const td = v => `<td style="text-align:right">${fmt(v || 0)}</td>`;
-  const tot = { cifRS: t.cifBRL, ii: t.ii, ipi: t.ipi, pisImp: t.pisImp, cofImp: t.cofImp, icmsImp: t.icmsImp };
-  const linhas = [...grupos.values()].map(g => `<tr>
-      <td>${String(g.ncm).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[ch])}${g.n > 1 ? ` <span style="color:var(--cinza-med);font-size:11px">(${g.n} itens)</span>` : ''}</td>
+  const nomeNcm = g => `${String(g.ncm).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[ch])}${g.n > 1 ? ` <span style="color:var(--cinza-med);font-size:11px">(${g.n} itens)</span>` : ''}`;
+  const tot = { ncm: 'TOTAL', cifRS: t.cifBRL, ii: t.ii, ipi: t.ipi, pisImp: t.pisImp, cofImp: t.cofImp, icmsImp: t.icmsImp, cbsImp: t.cbsImp, ibsImp: t.ibsImp };
+
+  let porNcm;
+  if (reforma) {
+    // Reforma: CIF, II, CBS, IBS (informativo) e ICMS Imp (informativo). Total = II + CBS.
+    const imp = g => g.ii + g.cbsImp;
+    const linha = (g, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>
+      <td>${cls ? 'TOTAL' : nomeNcm(g)}</td>
+      ${td(g.cifRS)}${td(g.ii)}${td(g.cbsImp)}${td(g.ibsImp)}${td(g.icmsImp)}${td(imp(g))}
+    </tr>`;
+    porNcm = `
+    <div class="cot-bloco cot-custos">
+      <div class="cot-sec-title">RESUMO POR NCM — IMPOSTOS DE IMPORTAÇÃO 2027 (R$)</div>
+      <table class="cot-table"><thead><tr>
+        <th>NCM</th><th style="text-align:right">CIF R$</th><th style="text-align:right">II</th>
+        <th style="text-align:right">CBS</th><th style="text-align:right">IBS (inf.)</th>
+        <th style="text-align:right">ICMS Imp (inf.)</th><th style="text-align:right">Total (II+CBS)</th>
+      </tr></thead><tbody>${[...grupos.values()].map(g => linha(g)).join('')}
+        ${linha(tot, 'tot-row')}
+      </tbody></table>
+      <p class="cot-nota">* IBS e ICMS Importação são informativos (não compõem o Custo Final). Total = II + CBS.</p>
+    </div>`;
+  } else {
+    const imp = g => g.ii + g.ipi + g.pisImp + g.cofImp + g.icmsImp;
+    const linha = (g, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>
+      <td>${cls ? 'TOTAL' : nomeNcm(g)}</td>
       ${td(g.cifRS)}${td(g.ii)}${td(g.ipi)}${td(g.pisImp)}${td(g.cofImp)}${td(g.icmsImp)}${td(imp(g))}
-    </tr>`).join('');
-  const porNcm = `
+    </tr>`;
+    porNcm = `
     <div class="cot-bloco cot-custos">
       <div class="cot-sec-title">RESUMO POR NCM — IMPOSTOS DE IMPORTAÇÃO (R$)</div>
       <table class="cot-table"><thead><tr>
@@ -2430,13 +2528,12 @@ function cotacaoCustosHtml() {
         <th style="text-align:right">IPI</th><th style="text-align:right">PIS Imp</th>
         <th style="text-align:right">COFINS Imp</th><th style="text-align:right">ICMS Imp</th>
         <th style="text-align:right">Total Impostos</th>
-      </tr></thead><tbody>${linhas}
-        <tr class="tot-row"><td>TOTAL</td>
-          ${td(tot.cifRS)}${td(tot.ii)}${td(tot.ipi)}${td(tot.pisImp)}${td(tot.cofImp)}${td(tot.icmsImp)}${td(imp(tot))}
-        </tr>
+      </tr></thead><tbody>${[...grupos.values()].map(g => linha(g)).join('')}
+        ${linha(tot, 'tot-row')}
       </tbody></table>
       <p class="cot-nota">* Total Impostos inclui o ICMS Importação (informativo — não compõe o Custo Final).</p>
     </div>`;
+  }
   // Anexo: no PDF/impressão começa em página nova (não parte a proposta comercial).
   return `<div class="cot-anexo">${resumo}${porNcm}</div>`;
 }
