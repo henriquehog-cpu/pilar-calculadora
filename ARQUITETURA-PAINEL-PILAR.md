@@ -58,7 +58,12 @@ Lido por `lerDados()` (garante as chaves-array). Chaves:
   (Valor USD + Data, default hoje; `freteRefAdicionar` → `freteRefIncluir` faz `unshift`
   e seta `atual`; valida valor > 0 e data). Ambos persistem via
   `localStorage.setItem('pilar_config')` → auto-sync → `POST /api/dados` (merge) e
-  re-renderizam só `#cfg-frete-ref-body`. `freteInicialNovoProcesso` lê `.atual` para
+  re-renderizam só `#cfg-frete-ref-body`. **À prova de erro (dez/2026):** `salvarConfig`
+  ("Salvar Configurações") também grava o frete se o campo `#cfg-frete-ref-valor` tiver valor > 0
+  (usa a data do campo ou hoje; chama `freteRefIncluir`, limpa o campo p/ não duplicar) — cobre o
+  caso de o usuário digitar o valor e clicar em "Salvar Configurações" em vez do botão ➕; campo
+  vazio → não mexe (diff zero). A Calculadora lê `.atual` do servidor (`/api/dados`) e só
+  pré-preenche o frete quando o campo ainda é o default `3500` (reload pega a referência nova). `freteInicialNovoProcesso` lê `.atual` para
   sugerir o frete no Novo Processo.
   No servidor, `pilar_config` é mesclado por sub-chave no `POST /api/dados` (gravador parcial —
   ex.: Astrid só com `frete_referencia` — não apaga `defaults`/`empresa`/`omie`).

@@ -959,7 +959,25 @@ function salvarConfig() {
     despachante: parseFloat(val('cfg-despachante')) || 2500,
     porto: val('cfg-porto'),
     regime: (val('cfg-regime') === 'real') ? 'real' : 'presumido' };
+
+  // Frete de referência: à prova de erro — se o usuário digitou um valor no campo
+  // "Valor (USD)" e clicou em "Salvar Configurações" (em vez do botão ➕), grava assim mesmo.
+  // Data: usa a do campo se válida, senão hoje. Campo vazio → não mexe (comportamento de antes).
+  const _frVal = parseFloat(val('cfg-frete-ref-valor'));
+  if (_frVal > 0) {
+    let _frData = (val('cfg-frete-ref-data') || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(_frData)) _frData = freteRefHojeISO();
+    cfg.frete_referencia = freteRefIncluir(cfg.frete_referencia || {}, _frVal, _frData);
+  }
+
   localStorage.setItem('pilar_config', JSON.stringify(cfg));
+  // Reflete na tela e limpa o campo de frete se foi usado (evita regravar no próximo clique).
+  if (_frVal > 0) {
+    const body = document.getElementById('cfg-frete-ref-body');
+    if (body) body.innerHTML = freteRefBodyHTML();
+    const vEl = document.getElementById('cfg-frete-ref-valor'); if (vEl) vEl.value = '';
+    const dEl = document.getElementById('cfg-frete-ref-data');  if (dEl) dEl.value = freteRefHojeISO();
+  }
 
   // feedback visual no botão
   const btn = document.querySelector('[onclick="salvarConfig()"]');
