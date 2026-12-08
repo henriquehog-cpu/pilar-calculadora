@@ -787,6 +787,14 @@ Conteúdo do anexo (`cotacaoCustosHtml()`, um `div.cot-anexo`, entre os itens e 
   gerado por `resumoFiscalCorpo(t)`, fonte única usada também pelo `renderResumoFiscal`
   (card da tela), sobre o mesmo `t` que o `calcAll` grava em `_fiscalAtual = { t, itens }`.
   Créditos/custo bruto via `importacaoCreditos(t)`.
+- **Alíquotas no "Resumo por NCM" (dez/2026):** cada coluna de imposto mostra, sob o valor, a
+  **alíquota** usada em fonte pequena (`tdA(valor, taxa)` → `pctC`), quando uniforme no grupo
+  (II/IPI/PIS/COFINS/ICMS; CBS/IBS no modo reforma — IBS fixo 0,1%). Se itens do mesmo NCM tiverem
+  alíquotas diferentes (`setAliq` marca `NaN`/misto) ou na linha TOTAL, a % é omitida. As taxas vêm
+  do `calcItem` (`aliqII/aliqIPI/aliqPIS/aliqCOF/aliqICMS/aliqCBS`) → `tItens` → grupo.
+- **"Honorário Pilar R$" (dez/2026):** no anexo da cotação do cliente, a linha "Lucro R$" do Resultado
+  vira **"Honorário Pilar R$"** — `resumoFiscalCorpo(t, cliente=true)` chamado por `cotacaoCustosHtml`;
+  o card do Resumo Fiscal na TELA (`renderResumoFiscal`) segue com "Lucro R$" (cliente=false).
 - **"Resumo por NCM"** — itens agrupados por `ncm_<id>` (vazio → "Sem NCM"; ordem da 1ª
   ocorrência; "(N itens)" quando agrupa): CIF R$, II, IPI, PIS Imp, COFINS Imp, ICMS Imp e
   Total Impostos (= soma dos 5, **inclui ICMS-imp informativo** — nota no rodapé da tabela).

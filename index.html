@@ -1418,6 +1418,8 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   return {
     qtd, fob, fobItem, prop, freteRat, cifRS,
     ii, ipi, pisImp, cofImp, icmsImp, cbsImp, ibsImp,
+    aliqII: aliq.ii, aliqIPI: ipiEf, aliqPIS: aliq.pis_imp, aliqCOF: aliq.cof_imp,
+    aliqICMS: aliq.icms_inter, aliqCBS: (reforma ? cbs : 0),
     cfRat, frodTotal, credTotal, credCBS, afrmmItem,
     custoImpTotal, custoImpUnit,
     pv, pvUSD: pv / dolar, pvTotal: pv * qtd,
@@ -1660,7 +1662,9 @@ function calcAll() {
       t.cbsImp += r.cbsImp;  t.ibsImp += r.ibsImp;
       tItens.push({ ncm: (document.getElementById('ncm_' + id)?.value || '').trim(),
                     cifRS: r.cifRS, ii: r.ii, ipi: r.ipi, pisImp: r.pisImp,
-                    cofImp: r.cofImp, icmsImp: r.icmsImp, cbsImp: r.cbsImp, ibsImp: r.ibsImp });
+                    cofImp: r.cofImp, icmsImp: r.icmsImp, cbsImp: r.cbsImp, ibsImp: r.ibsImp,
+                    aliqII: r.aliqII, aliqIPI: r.aliqIPI, aliqPIS: r.aliqPIS, aliqCOF: r.aliqCOF,
+                    aliqICMS: r.aliqICMS, aliqCBS: r.aliqCBS });
       t.afrmm       += r.afrmmItem;             // rateio por FOB do AFRMM total (Σ = total; aéreo = 0)
       t.difFrete    += freteRSi * 0.025;        // 2,5% do frete R$ do item
       t.siscomex    += cSisc * r.prop;          // rateio por FOB
@@ -1749,7 +1753,7 @@ function importacaoCreditos(t) {
 // Corpo do Resumo Fiscal (seções Importação / Venda / Resultado) — FONTE ÚNICA, usada pelo
 // card da tela (renderResumoFiscal) e pelo anexo da cotação (cotacaoCustosHtml). Só
 // renderização a partir do t acumulado no calcAll; não recalcula nada.
-function resumoFiscalCorpo(t) {
+function resumoFiscalCorpo(t, cliente = false) {
   const R = v => 'R$ '  + fmt(v || 0);
   const U = v => 'USD ' + fmt(v || 0);
   const P = v => fmtPct(v || 0);
@@ -1827,7 +1831,7 @@ function resumoFiscalCorpo(t) {
         ${row('Custo Final Total', R(t.custoFinal))}
         ${(t.difal > 0) ? row('DIFAL repassado', '− ' + R(t.difal), 'rf-credit') : ''}
         ${sep}
-        ${row('Lucro R$',  R(t.lucro),  'rf-bold ' + sinalCls)}
+        ${row(cliente ? 'Honorário Pilar R$' : 'Lucro R$',  R(t.lucro),  'rf-bold ' + sinalCls)}
         ${row('Margem %',  P(t.margem), 'rf-bold ' + sinalCls)}
 `;
 }
@@ -2590,21 +2594,33 @@ function cotacaoCustosHtml() {
     <div class="cot-bloco cot-custos cot-rf">
       <div class="cot-title cot-anexo-tit">ANEXO — RESUMO FISCAL
         <span class="cot-anexo-reg">${presumido ? 'Lucro Presumido' : 'Lucro Real'} · Venda ${icmsRotulos().nome}</span></div>
-      <div class="cot-rf-corpo">${resumoFiscalCorpo(t)}</div>
+      <div class="cot-rf-corpo">${resumoFiscalCorpo(t, true)}</div>
     </div>`;
 
   // Resumo por NCM: agrupa os itens pelo NCM (ordem da 1ª ocorrência) e soma a importação.
   const reforma = !!t.reforma;
   const grupos = new Map();
+  // Captura a alíquota do grupo; se itens do mesmo NCM tiverem alíquotas diferentes, marca NaN
+  // (misto) e a % não é exibida naquela coluna.
+  const setAliq = (g, campo, val) => {
+    if (val == null) return;
+    if (g[campo] === undefined) g[campo] = val;
+    else if (Number.isFinite(g[campo]) && Math.abs(g[campo] - val) > 1e-6) g[campo] = NaN;
+  };
   f.itens.forEach(it => {
     const k = it.ncm || 'Sem NCM';
     const g = grupos.get(k) || { ncm: k, n: 0, cifRS: 0, ii: 0, ipi: 0, pisImp: 0, cofImp: 0, icmsImp: 0, cbsImp: 0, ibsImp: 0 };
     g.n++; g.cifRS += it.cifRS; g.ii += it.ii; g.ipi += it.ipi;
     g.pisImp += it.pisImp; g.cofImp += it.cofImp; g.icmsImp += it.icmsImp;
     g.cbsImp += it.cbsImp || 0; g.ibsImp += it.ibsImp || 0;
+    setAliq(g, 'aII', it.aliqII); setAliq(g, 'aIPI', it.aliqIPI); setAliq(g, 'aPIS', it.aliqPIS);
+    setAliq(g, 'aCOF', it.aliqCOF); setAliq(g, 'aICMS', it.aliqICMS); setAliq(g, 'aCBS', it.aliqCBS);
     grupos.set(k, g);
   });
   const td = v => `<td style="text-align:right">${fmt(v || 0)}</td>`;
+  // % compacta em fonte pequena abaixo do valor (só quando a alíquota do grupo é uniforme).
+  const pctC = r => (r * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%';
+  const tdA = (v, r) => `<td style="text-align:right">${fmt(v || 0)}${Number.isFinite(r) ? `<br><span style="color:var(--cinza-med);font-size:9px">${pctC(r)}</span>` : ''}</td>`;
   const nomeNcm = g => `${String(g.ncm).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[ch])}${g.n > 1 ? ` <span style="color:var(--cinza-med);font-size:11px">(${g.n} itens)</span>` : ''}`;
   const tot = { ncm: 'TOTAL', cifRS: t.cifBRL, ii: t.ii, ipi: t.ipi, pisImp: t.pisImp, cofImp: t.cofImp, icmsImp: t.icmsImp, cbsImp: t.cbsImp, ibsImp: t.ibsImp };
 
@@ -2614,7 +2630,9 @@ function cotacaoCustosHtml() {
     const imp = g => g.ii + g.cbsImp;
     const linha = (g, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>
       <td>${cls ? 'TOTAL' : nomeNcm(g)}</td>
-      ${td(g.cifRS)}${td(g.ii)}${td(g.cbsImp)}${td(g.ibsImp)}${td(g.icmsImp)}${td(imp(g))}
+      ${cls
+        ? `${td(g.cifRS)}${td(g.ii)}${td(g.cbsImp)}${td(g.ibsImp)}${td(g.icmsImp)}${td(imp(g))}`
+        : `${td(g.cifRS)}${tdA(g.ii, g.aII)}${tdA(g.cbsImp, g.aCBS)}${tdA(g.ibsImp, 0.001)}${tdA(g.icmsImp, g.aICMS)}${td(imp(g))}`}
     </tr>`;
     porNcm = `
     <div class="cot-bloco cot-custos">
@@ -2632,7 +2650,9 @@ function cotacaoCustosHtml() {
     const imp = g => g.ii + g.ipi + g.pisImp + g.cofImp + g.icmsImp;
     const linha = (g, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>
       <td>${cls ? 'TOTAL' : nomeNcm(g)}</td>
-      ${td(g.cifRS)}${td(g.ii)}${td(g.ipi)}${td(g.pisImp)}${td(g.cofImp)}${td(g.icmsImp)}${td(imp(g))}
+      ${cls
+        ? `${td(g.cifRS)}${td(g.ii)}${td(g.ipi)}${td(g.pisImp)}${td(g.cofImp)}${td(g.icmsImp)}${td(imp(g))}`
+        : `${td(g.cifRS)}${tdA(g.ii, g.aII)}${tdA(g.ipi, g.aIPI)}${tdA(g.pisImp, g.aPIS)}${tdA(g.cofImp, g.aCOF)}${tdA(g.icmsImp, g.aICMS)}${td(imp(g))}`}
     </tr>`;
     porNcm = `
     <div class="cot-bloco cot-custos">
