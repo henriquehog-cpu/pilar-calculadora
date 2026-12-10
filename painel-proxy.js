@@ -318,6 +318,13 @@ function logNumerosDuplicados(processos) {
 // escrita agora: chave AUSENTE no payload = PRESERVADA do disco; chave presente =
 // substituída (sem deep merge). Save completo do front continua atualizando tudo.
 // Retorna lista de motivos de suspeita (só log — o merge já evita a perda).
+// Data (YYYY-MM-DD) do frete_referencia.atual, ou '' se ausente/ inválida. Usada na
+// blindagem do frete: compara datas lexicograficamente (ISO) p/ não rebaixar o atual.
+function _dataFRAtual(fr) {
+  const d = fr && fr.atual && fr.atual.data;
+  return (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) ? d : '';
+}
+
 function mesclarProcesso(existente, item) {
   const suspeitas = [];
   const nItensAntes = Array.isArray(existente.itens) ? existente.itens.length : 0;
@@ -655,7 +662,22 @@ const server = http.createServer((req, res) => {
       if ('pilar_config' in data) {
         const cfgDisco = (disco.pilar_config && typeof disco.pilar_config === 'object' && !Array.isArray(disco.pilar_config))
           ? disco.pilar_config : {};
-        data.pilar_config = { ...cfgDisco, ...data.pilar_config };
+        const cfgNovo = { ...(data.pilar_config && typeof data.pilar_config === 'object' ? data.pilar_config : {}) };
+        // BLINDAGEM do frete de referência: um gravador defasado (Astrid/sync automático com
+        // cache antigo) não pode REBAIXAR o 'atual'. Só aceita o frete_referencia recebido se a
+        // data do 'atual' for >= à do disco; se for mais antiga (ou sem data válida) e o disco
+        // tiver uma data, preserva o do disco inteiro. Atualização legítima (data igual/mais
+        // nova) substitui normal → Apagar do histórico e correção same-day continuam valendo.
+        if ('frete_referencia' in cfgNovo) {
+          const dDisco = _dataFRAtual(cfgDisco.frete_referencia);
+          const dNovo  = _dataFRAtual(cfgNovo.frete_referencia);
+          if (dDisco && (!dNovo || dNovo < dDisco)) {
+            cfgNovo.frete_referencia = cfgDisco.frete_referencia;
+            console.warn('[api/dados] frete_referencia recebido (' + (dNovo || 'sem data') +
+                         ') mais antigo que o do disco (' + dDisco + ') — preservado o do disco.');
+          }
+        }
+        data.pilar_config = { ...cfgDisco, ...cfgNovo };
       }
       const merged = Object.assign({}, disco, data);
       salvarDados(merged);   // escrita atômica (.tmp + rename)
