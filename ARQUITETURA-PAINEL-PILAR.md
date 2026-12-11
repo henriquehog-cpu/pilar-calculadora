@@ -184,8 +184,17 @@ Mesma forma do Omie + `origem:'generico'`. Base de alíquotas por produto/NCM.
 
 ### Auto-sync do `dados.json` (frontend → backend)
 No `painel.html`, `localStorage.setItem` é interceptado: mudança nas chaves do
-`_PILAR_KEYS` (`pilar_processos`, `pilar_config`, `pilar_descricoes_di`) dispara
-`_apiSincronizar()` (debounce 400ms) → `POST /api/dados`. **Catálogos, fornecedores e
+`_PILAR_KEYS` (`pilar_processos`, `pilar_config`, `pilar_descricoes_di`) registra a chave em
+`_syncKeys` e dispara `_apiSincronizar()` (debounce 400ms) → `POST /api/dados`. **Sync GRANULAR
+(dez/2026):** o POST envia **só as chaves que mudaram** (`_syncKeys`), não o store inteiro — o
+servidor faz merge por chave (ausente = preservada). **Corrige bug crítico:** antes o sync mandava
+SEMPRE `pilar_processos` junto; um único processo com código de item inválido fazia o
+`POST /api/dados` ser rejeitado (400 na `validarCodigosProcessos`) e **a gravação de config/frete
+ia junto** — por isso o frete/`defaults` não salvavam. Agora um update de config manda só
+`pilar_config` e não passa pela validação de processos. Processos têm rota própria
+(`/api/processos`, merge por id — todo save chama `_apiSalvarProcessos`); o **Importar dados** ainda
+inclui `pilar_processos` porque faz `setItem` dessa chave. `pilar_demandas`/`pilar_simulacoes` não
+vão mais no payload (têm rotas próprias e o merge preserva as ausentes). **Catálogos, fornecedores e
 câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitamente.
 
 ---

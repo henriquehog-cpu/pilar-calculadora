@@ -7804,36 +7804,45 @@ function npExportarOmie() {
 // explicitamente por quem os edita. Auto-sync via /api/dados é só para estes:
 const _PILAR_KEYS = new Set(['pilar_processos','pilar_config','pilar_descricoes_di']);
 let _syncTimer = null;
+const _syncKeys = new Set();   // só as chaves que realmente mudaram vão no próximo sync
 
 // Hook transparente: qualquer localStorage.setItem numa chave PILAR dispara sync
 const _lsSetOrig = localStorage.setItem.bind(localStorage);
 localStorage.setItem = function(key, value) {
   _lsSetOrig(key, value);
   if (_PILAR_KEYS.has(key)) {
+    _syncKeys.add(key);
     clearTimeout(_syncTimer);
     _syncTimer = setTimeout(_apiSincronizar, 400);
   }
 };
 
+// Sync GRANULAR: envia SÓ a(s) chave(s) que mudou. O servidor faz merge por chave
+// (chave ausente = preservada), então não precisa reenviar o store inteiro. Isto corrige
+// um bug grave: antes o sync mandava SEMPRE pilar_processos junto; se QUALQUER processo
+// tivesse um código de item inválido, o POST /api/dados era rejeitado (400 na validação de
+// código) e a gravação de config/frete ia junto — por isso o frete não salvava. Agora um
+// update de config manda só pilar_config e não passa pela validação de processos. Processos
+// têm rota própria (/api/processos, merge por id); o import (que setItem processos) ainda os
+// inclui aqui porque muda a chave. demandas/simulacoes não vão mais (têm rota própria e o
+// merge preserva as ausentes).
 function _apiSincronizar() {
-  const dados = {
-    pilar_processos:     JSON.parse(localStorage.getItem('pilar_processos')     || '[]'),
-    pilar_config:        JSON.parse(localStorage.getItem('pilar_config')        || '{}'),
-    pilar_descricoes_di: JSON.parse(localStorage.getItem('pilar_descricoes_di') || '{}'),
-    // pilar_demandas vai junto: o POST /api/dados sobrescreve o arquivo inteiro,
-    // então omiti-lo apagaria as demandas já gravadas via /api/demandas.
-    pilar_demandas:      JSON.parse(localStorage.getItem('pilar_demandas')      || '[]'),
-    // pilar_simulacoes idem: o POST /api/dados sobrescreve o arquivo inteiro,
-    // então omiti-lo apagaria as simulações gravadas via /api/simulacoes (Calculadora).
-    // O cache local é populado por _apiCarregarSimulacoes() no init e no pageshow.
-    pilar_simulacoes:    JSON.parse(localStorage.getItem('pilar_simulacoes')    || '[]')
+  const keys = _syncKeys.size ? [..._syncKeys] : [..._PILAR_KEYS];
+  _syncKeys.clear();
+  const leitor = {
+    pilar_processos:     () => JSON.parse(localStorage.getItem('pilar_processos')     || '[]'),
+    pilar_config:        () => JSON.parse(localStorage.getItem('pilar_config')        || '{}'),
+    pilar_descricoes_di: () => JSON.parse(localStorage.getItem('pilar_descricoes_di') || '{}')
   };
+  const dados = {};
+  keys.forEach(k => { if (leitor[k]) dados[k] = leitor[k](); });
+  if (!Object.keys(dados).length) return;
   fetch('/api/dados', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(dados)
   }).catch(() => {});
-  // Catálogos não vão por aqui (rotas próprias) — ver _PILAR_KEYS acima.
+  // Catálogos/demandas/simulações não vão por aqui (rotas próprias) — ver _PILAR_KEYS acima.
 }
 
 async function _apiCarregar() {
