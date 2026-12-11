@@ -660,6 +660,18 @@ dentro do `calcItem`:
 - **Persistência:** `getSimState()` grava `reforma` (`'atual'|'reforma'`) e `cbs_pct`; `applySimState`
   restaura e ajusta a visibilidade de `#cbs_wrap` (sim legada sem o campo → `'atual'`, diff zero).
 
+**Cobertura cambial — Calculadora (`index.html`, dez/2026):** select `#cobre_cambio`
+(`'cobre'` padrão | `'nao'`), lido por `getCobreCambio()` (`!== 'nao'`). **`'nao'` = remessa gratuita
+(FOC):** o valor FOB da mercadoria NÃO é desembolso → sai do custo (`custoImpTotal = custoProcesso −
+credTotal − fobRS`, `fobRS = fobItem × dólar`), mas **continua na base** de II/IPI/PIS/COFINS/ICMS/CBS
+(calculados sobre o CIF cheio, inalterados). PV/margem passam a ser sobre o custo menor. No Resumo
+Fiscal (`resumoFiscalCorpo`), quando FOC, o "Custo Bruto Total" é exibido **cheio** (com o FOB) e uma
+linha **"Mercadoria sem desembolso (remessa gratuita)"** deduz `fobRS` → reconcilia com o Custo Final;
+o título ganha "· Remessa gratuita (FOC)". `calcItem` devolve `fobRS`; `calcAll` acumula `t.fobRS` e
+`t.cobreCambio`. Persistido em `getSimState().cobre_cambio` (sim legada → `'cobre'`, diff zero).
+Validado jsdom: cobre = diff zero vs HEAD; não cobre mantém os impostos e reduz o custo exatamente
+pelo FOB em R$. **Só na Calculadora** (não no Painel por enquanto).
+
 **Modelo tributário no Painel (etapa 2, dez/2026) — `calc.js` + `calc-processo.js` + `painel.html`:**
 espelha a Calculadora. No editor de processo há o select `#np-reforma` (Atual 2026 | Reforma 2027)
 e, quando reforma, o campo `#np-cbs` (alíquota CBS %, default 12; `npReformaToggle` mostra/oculta).
