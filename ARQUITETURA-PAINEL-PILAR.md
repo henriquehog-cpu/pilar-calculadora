@@ -660,9 +660,22 @@ dentro do `calcItem`:
 - **Persistência:** `getSimState()` grava `reforma` (`'atual'|'reforma'`) e `cbs_pct`; `applySimState`
   restaura e ajusta a visibilidade de `#cbs_wrap` (sim legada sem o campo → `'atual'`, diff zero).
 
-**Pendência:** Painel (`calc.js`/`calc-processo.js`/`painel.html`) ainda **não** tem o modelo Reforma
-— etapa 2, após validação das alíquotas com o contador. Base CBS = CIF+II por fora e crédito no
-Presumido são escolhas a confirmar com o contador (alíquota editável).
+**Modelo tributário no Painel (etapa 2, dez/2026) — `calc.js` + `calc-processo.js` + `painel.html`:**
+espelha a Calculadora. No editor de processo há o select `#np-reforma` (Atual 2026 | Reforma 2027)
+e, quando reforma, o campo `#np-cbs` (alíquota CBS %, default 12; `npReformaToggle` mostra/oculta).
+Persistem em `dados_gerais.reforma` (`'atual'|'reforma'`) e `dados_gerais.cbs_pct` (fração) —
+`npBuildProcessoAtual` grava os dois. **Motor:** `Calc.calcItem` (calc.js) recebe `reforma`/`cbs` no
+ctx e aplica a mesma régua da calculadora (PIS/COFINS-imp → CBS base CIF+II; IPI → 0; IBS 0,1%
+informativo; crédito CBS SEMPRE — Real e Presumido; venda PIS/COFINS → CBS). `npCalcResultado`
+(calc-processo.js) lê `reforma` de `dados_gerais.reforma` e `cbs` de `dados_gerais.cbs_pct` ??
+`custos_defaults.cbs_pct` ?? 0,12, repassa no ctx, agrega `imp_imp.cbs/ibs` e `imp_venda.cbs`, e
+expõe `res.reforma`/`res.cbs`. `impostosPosVenda`: no reforma a linha líquida é **CBS = CBS venda −
+crédito CBS importação** (PIS/COFINS/IPI somem). `npRenderResumoFiscal` troca IPI/PIS/COFINS por
+CBS + IBS(informativo) e "Crédito CBS", e marca "· Reforma 2027". Validado (node): reforma **off** =
+diff zero vs. versão anterior; **on** credita CBS nos dois regimes (custo final = Real no Presumido)
+e mantém a margem. `calcProcesso` do calc.js é legado/não usado (não foi alterado). Base CBS = CIF+II
+por fora e crédito no Presumido ainda a confirmar com o contador (alíquota editável).
+**Pendência:** o gerador da Proposta/docx ainda não mostra CBS/IBS (só o Resumo Fiscal da tela).
 
 **Modal (Marítimo | Aéreo | Rodoviário) — só na Calculadora (`index.html`):** select `#modal`
 no card "Informações do Processo" (antes do frete), valores `'maritimo'` (padrão) | `'aereo'` |

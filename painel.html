@@ -1306,6 +1306,13 @@ function npDifalToggle() {
   if (wrap) wrap.style.display = (chk && chk.checked) ? 'block' : 'none';
 }
 
+// Mostra/oculta o campo de alíquota CBS conforme o modelo tributário escolhido.
+function npReformaToggle() {
+  const sel  = document.getElementById('np-reforma');
+  const wrap = document.getElementById('np-cbs-wrap');
+  if (wrap) wrap.style.display = (sel && sel.value === 'reforma') ? 'block' : 'none';
+}
+
 function renderNovoProcesso(proc, seed) {
   _npEditId = proc ? proc.id : null;
   _npSeed   = (!proc && seed) ? seed : null;   // semente só vale na criação nova
@@ -1333,6 +1340,10 @@ function renderNovoProcesso(proc, seed) {
   // o resultado histórico, coerente com o fallback do motor).
   const _cfgRegime  = JSON.parse(localStorage.getItem('pilar_config') || '{}').defaults?.regime || 'presumido';
   const _regimeProc = proc ? (g.regime || 'real') : _cfgRegime;
+  // Modelo tributário (Atual 2026 | Reforma 2027 CBS/IBS) — espelha a calculadora. Legado/novo
+  // sem o campo → 'atual' (diff zero). CBS: alíquota do processo (fração), default 12%.
+  const _reformaProc = (g.reforma === 'reforma') ? 'reforma' : 'atual';
+  const _cbsProc     = (g.cbs_pct != null ? Number(g.cbs_pct) * 100 : 12);
   _npNfSeq   = (base?.notasFiscais || []).length; // ids das linhas novas começam após as existentes
   const inco = g.incoterm || 'FOB';
   const titulo    = proc ? 'Editar Processo' : 'Novo Processo';
@@ -1398,6 +1409,18 @@ function renderNovoProcesso(proc, seed) {
                 <option value="presumido"${_regimeProc === 'presumido' ? ' selected' : ''}>Lucro Presumido</option>
                 <option value="real"${_regimeProc === 'real' ? ' selected' : ''}>Lucro Real</option>
               </select>
+            </div>
+            <div class="field" style="margin-top:8px"><label>Modelo tributário</label>
+              <select id="np-reforma" onchange="npReformaToggle(); npRecalcular()">
+                <option value="atual"${_reformaProc === 'atual' ? ' selected' : ''}>Atual (2026)</option>
+                <option value="reforma"${_reformaProc === 'reforma' ? ' selected' : ''}>Reforma (2027) — CBS/IBS</option>
+              </select>
+              <span class="note" style="font-size:11px;color:var(--cinza-med)">2027: PIS/COFINS → CBS; IPI → 0; IBS 0,1% informativo; ICMS mantido</span>
+            </div>
+            <div class="field" id="np-cbs-wrap" style="margin-top:8px;display:${_reformaProc === 'reforma' ? 'block' : 'none'}">
+              <label>Alíquota CBS (%)</label>
+              <input type="number" id="np-cbs" value="${_cbsProc}" step="0.1" min="0" max="100" oninput="npRecalcular()">
+              <span class="note" style="font-size:11px;color:var(--cinza-med)">Importação (base CIF+II) e venda. Crédito sempre (não-cumulativo).</span>
             </div>
           </div>
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--cinza-light)">
@@ -2227,7 +2250,9 @@ function npSalvar() {
       prev_chegada_cliente: val('np-chegada'),
       cliente_sem_ie:       !!document.getElementById('np-cliente-sem-ie')?.checked,
       aliq_interna_destino: parseFloat(val('np-aliq-interna')) || 18,
-      regime:               (val('np-regime') === 'real') ? 'real' : 'presumido'
+      regime:               (val('np-regime') === 'real') ? 'real' : 'presumido',
+      reforma:              (val('np-reforma') === 'reforma') ? 'reforma' : 'atual',
+      cbs_pct:              (parseFloat(val('np-cbs')) || 12) / 100
     },
     cambios: {
       di:      { taxa: parseFloat(val('np-cambio-di'))      || 0 },
@@ -2734,7 +2759,9 @@ function npBuildProcessoAtual() {
     dados_gerais: {
       cliente_sem_ie:       !!document.getElementById('np-cliente-sem-ie')?.checked,
       aliq_interna_destino: parseFloat(val('np-aliq-interna')) || 18,
-      regime:               (val('np-regime') === 'real') ? 'real' : 'presumido'
+      regime:               (val('np-regime') === 'real') ? 'real' : 'presumido',
+      reforma:              (val('np-reforma') === 'reforma') ? 'reforma' : 'atual',
+      cbs_pct:              (parseFloat(val('np-cbs')) || 12) / 100
     },
     cambios: {
       di:      { taxa: parseFloat(val('np-cambio-di'))      || 0 },
@@ -2993,16 +3020,20 @@ function npRenderResumoFiscal(proc, res) {
   // Créditos recuperáveis SÓ no Lucro Real. No Presumido, PIS/COFINS/IPI de importação
   // ficam no custo (não creditam) → créditos = 0 e custo bruto = custo final.
   const _presumido = res.regime === 'presumido';
-  const credPIS = _presumido ? 0 : (fi.pis || 0);
-  const credCOF = _presumido ? 0 : (fi.cofins || 0);
-  const credIPI = _presumido ? 0 : (fi.ipi || 0);
-  const credTotal  = credPIS + credCOF + credIPI;
+  // Reforma 2027: o único crédito de importação é a CBS (não-cumulativa, credita nos dois
+  // regimes). Fora da reforma, PIS/COFINS/IPI só creditam no Real.
+  const _reforma = !!res.reforma;
+  const credCBS = _reforma ? (fi.cbs || 0) : 0;
+  const credPIS = (_reforma || _presumido) ? 0 : (fi.pis || 0);
+  const credCOF = (_reforma || _presumido) ? 0 : (fi.cofins || 0);
+  const credIPI = (_reforma || _presumido) ? 0 : (fi.ipi || 0);
+  const credTotal  = credPIS + credCOF + credIPI + credCBS;
   const custoFinal = res.custo_final_total || 0;
-  const custoBruto = custoFinal + credTotal;   // bruto = final + créditos (0 no presumido)
+  const custoBruto = custoFinal + credTotal;   // bruto = final + créditos
 
   // Venda
   const irTotal     = (v.ir || 0) + (v.ir_adicional || 0);
-  const totImpVenda = (v.icms || 0) + (v.pis || 0) + (v.cofins || 0) +
+  const totImpVenda = (v.icms || 0) + (v.pis || 0) + (v.cofins || 0) + (v.cbs || 0) +
                       (v.csll || 0) + irTotal + (v.comissao || 0);
 
   // Resultado
@@ -3019,16 +3050,19 @@ function npRenderResumoFiscal(proc, res) {
     <div class="card" style="margin-bottom:20px">
       <div class="card-hd tq" style="display:flex;justify-content:space-between;align-items:center">
         <span>📊 5 — Resumo Fiscal</span>
-        <span style="font-size:12px;font-weight:600">${_presumido ? 'Lucro Presumido' : 'Lucro Real'}</span>
+        <span style="font-size:12px;font-weight:600">${_presumido ? 'Lucro Presumido' : 'Lucro Real'}${_reforma ? ' · Reforma 2027' : ''}</span>
       </div>
       <div class="card-bd">
-        ${titl('Importação')}
+        ${titl('Importação' + (_reforma ? ' — Reforma 2027 (CBS/IBS)' : ''))}
         ${row('CIF Total USD',     U(cifUSD))}
         ${row('CIF Total R$',      R(res.cif_total_brl))}
         ${row('II',                R(fi.ii))}
-        ${row('IPI Importação',    R(fi.ipi))}
-        ${row('PIS Importação',    R(fi.pis))}
-        ${row('COFINS Importação', R(fi.cofins))}
+        ${_reforma
+          ? `${row('CBS Importação', R(fi.cbs))}
+             ${row('IBS Importação (0,1% informativo)', R(fi.ibs))}`
+          : `${row('IPI Importação',    R(fi.ipi))}
+             ${row('PIS Importação',    R(fi.pis))}
+             ${row('COFINS Importação', R(fi.cofins))}`}
         ${row('AFRMM',             R(fi.afrmm))}
         ${row('Siscomex',          R(fi.siscomex))}
         ${row('Dif. Frete Intl',   R(fi.dif_frete))}
@@ -3040,17 +3074,21 @@ function npRenderResumoFiscal(proc, res) {
         ${row('Frete Rodoviário',  R(fretRod))}
         ${sep}
         ${row('Custo Bruto Total', R(custoBruto), 'rf-bold')}
-        ${row('Crédito PIS',       '− ' + R(credPIS), 'rf-credit')}
-        ${row('Crédito COFINS',    '− ' + R(credCOF), 'rf-credit')}
-        ${row('Crédito IPI',       '− ' + R(credIPI), 'rf-credit')}
+        ${_reforma
+          ? row('Crédito CBS', '− ' + R(credCBS), 'rf-credit')
+          : `${row('Crédito PIS',    '− ' + R(credPIS), 'rf-credit')}
+             ${row('Crédito COFINS', '− ' + R(credCOF), 'rf-credit')}
+             ${row('Crédito IPI',    '− ' + R(credIPI), 'rf-credit')}`}
         ${sep}
         ${row('Custo Final',       R(custoFinal), 'rf-final')}
 
         ${titl('Venda')}
         ${row('NF Total R$',          R(res.nf_total_brl))}
         ${row('ICMS Efetivo (1,5%)',  R(v.icms))}
-        ${row('PIS Venda',            R(v.pis))}
-        ${row('COFINS Venda',         R(v.cofins))}
+        ${_reforma
+          ? row('CBS Venda', R(v.cbs))
+          : `${row('PIS Venda',    R(v.pis))}
+             ${row('COFINS Venda', R(v.cofins))}`}
         ${row('CSLL',                 R(v.csll))}
         ${row('IR',                   R(irTotal))}
         ${row('Comissão',             R(v.comissao))}

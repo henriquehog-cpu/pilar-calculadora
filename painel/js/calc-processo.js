@@ -30,6 +30,11 @@ function npCalcResultado(proc) {
   // Regime tributário do processo. Fallback 'real' p/ processos legados sem o campo
   // (preserva a lógica fiscal anterior — diff zero no que toca a crédito/IRPJ/CSLL).
   const regime      = proc.dados_gerais?.regime === 'presumido' ? 'presumido' : 'real';
+  // Modelo tributário: 'reforma' (2027, CBS/IBS) | qualquer outro = 'atual' (2026). Espelha a
+  // calculadora (index.html). Processo legado sem o campo → atual (diff zero). CBS: alíquota do
+  // processo (dados_gerais.cbs_pct ou custos_defaults.cbs_pct), fração; default 0,12.
+  const reforma     = proc.dados_gerais?.reforma === 'reforma';
+  const cbs         = Number(proc.dados_gerais?.cbs_pct ?? proc.custos_defaults?.cbs_pct ?? 0.12) || 0.12;
   const freteUSD    = proc.frete?.valor_usd  || 0;
   const containers  = proc.frete?.containers || 1;
   const freteProcUSD = freteUSD * containers; // frete total do processo = por-container × nº containers (= calculadora)
@@ -50,7 +55,7 @@ function npCalcResultado(proc) {
     const ctx  = {
       fobTotalUSD,
       freteUSD:    freteProcUSD * prop,     // frete (por-container × containers) rateado por FOB do item
-      taxaCalc, taxaCliente, comissaoPct, regime,
+      taxaCalc, taxaCliente, comissaoPct, regime, reforma, cbs,
       custos: {
         siscomex:    d.siscomex    || 192.79, // calc.js já rateia internamente por prop
         despachante: d.despachante || 2500,   // idem
@@ -69,6 +74,7 @@ function npCalcResultado(proc) {
 
   // Agregar totais
   let totII=0, totPIS=0, totCOF=0, totIPI=0, totSisc=0, totAfrmm=0, totDifFrete=0;
+  let totCBSimp=0, totIBSimp=0, totCBSv=0;
   let totCustoFinal=0, totPVBRL=0, totLucro=0;
   let totIcmsEf=0, totPisV=0, totCofV=0, totCSLL=0, totIR=0, totIRAdic=0, totCom=0, totIpiV=0;
 
@@ -76,9 +82,11 @@ function npCalcResultado(proc) {
     totII        += r.ii;          totPIS      += r.pisImp;  totCOF      += r.cofImp;
     totIPI       += r.ipi;         totSisc     += r.siscomexRat;
     totAfrmm     += r.afrmm;       totDifFrete += r.difFrete;
+    totCBSimp    += (r.cbsImp || 0); totIBSimp += (r.ibsImp || 0);
     totCustoFinal+= r.custoImpTotal;
     totPVBRL     += r.pvTotal;     totLucro    += r.lucroLiqTotal;
     totIcmsEf    += r.icmsEf * r.qtd; totPisV += r.pisV * r.qtd; totCofV += r.cofV * r.qtd;
+    totCBSv      += (r.cbsV || 0) * r.qtd;
     totIpiV      += r.ipiV * r.qtd;
     totCSLL      += r.csll;        totIR       += r.ir;    totIRAdic += r.irAdic;
     totCom       += r.com * r.qtd;
@@ -95,7 +103,7 @@ function npCalcResultado(proc) {
   }
 
   const cifRS    = fobTotalUSD * taxaCalc + freteProcUSD * taxaCalc;
-  const totImpImp = totII + totPIS + totCOF + totIPI + totSisc + totAfrmm + totDifFrete;
+  const totImpImp = totII + totPIS + totCOF + totIPI + totCBSimp + totSisc + totAfrmm + totDifFrete;
   // Soma direta dos custos operacionais dos defaults (despachante fixo + por container)
   const custosOp = (d.despachante          || 2500) +
                    (d.agente_cargas        || 1800) * containers +
@@ -112,10 +120,11 @@ function npCalcResultado(proc) {
   const margem    = totPVBRL > 0 ? lucroFinal / totPVBRL : 0;
 
   return {
-    regime,
+    regime, reforma, cbs,
     fob_total_usd: fobTotalUSD,
     cif_total_brl: cifRS,
     imp_imp: { ii: totII, pis: totPIS, cofins: totCOF, ipi: totIPI,
+               cbs: totCBSimp, ibs: totIBSimp,
                siscomex: totSisc, afrmm: totAfrmm, dif_frete: totDifFrete, total: totImpImp },
     custos_op_total:   custosOp,
     custo_final_total: totCustoFinal,
@@ -123,7 +132,7 @@ function npCalcResultado(proc) {
     difal:         difalTotal,
     lucro_brl:     lucroFinal,
     margem_pct:    margem,
-    imp_venda:     { icms: totIcmsEf, ipi: totIpiV, pis: totPisV, cofins: totCofV,
+    imp_venda:     { icms: totIcmsEf, ipi: totIpiV, pis: totPisV, cofins: totCofV, cbs: totCBSv,
                      csll: totCSLL, ir: totIR, ir_adicional: totIRAdic, comissao: totCom },
     itens_resultado: rItens
   };
@@ -167,9 +176,13 @@ function impostosPosVenda(proc) {
     const pisLiq = (v.pis    || 0) - (cred.pis    || 0);
     const cofLiq = (v.cofins || 0) - (cred.cofins || 0);
     const ipiLiq = (v.ipi    || 0) - (cred.ipi    || 0);
+    // Reforma 2027: CBS é não-cumulativa → líquido = CBS de venda − CBS de importação (crédito
+    // SEMPRE, Real e Presumido). Fora da reforma v.cbs e fi.cbs são 0 → não gera linha.
+    const cbsLiq = (v.cbs    || 0) - (fi.cbs   || 0);
     const irpj   = (v.ir     || 0) + (v.ir_adicional || 0);
     // ICMS sempre (1,5%, sem crédito)
     out.push({ imposto: 'ICMS', label: 'ICMS (1,5%)', valor: (v.icms || 0), data: dICMS, estimativa: false });
+    if (cbsLiq > 0) out.push({ imposto: 'CBS',    label: 'CBS',    valor: cbsLiq, data: dFed, estimativa: false });
     if (pisLiq > 0) out.push({ imposto: 'PIS',    label: 'PIS',    valor: pisLiq, data: dFed, estimativa: false });
     if (cofLiq > 0) out.push({ imposto: 'COFINS', label: 'COFINS', valor: cofLiq, data: dFed, estimativa: false });
     if (ipiLiq > 0) out.push({ imposto: 'IPI',    label: 'IPI',    valor: ipiLiq, data: dFed, estimativa: false });

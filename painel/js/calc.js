@@ -46,7 +46,9 @@ const Calc = (() => {
       taxaCliente,    // Câmbio cliente (PV em USD)
       comissaoPct,    // Comissão de vendas (ex: 0.015)
       custos,         // { siscomex, despachante, agente, armazenagem, capatazia, oplog, frodRodov }
-      regime = 'real' // 'real' (default histórico) | 'presumido'
+      regime = 'real',// 'real' (default histórico) | 'presumido'
+      reforma = false,// false (Atual 2026) | true (Reforma 2027 CBS/IBS). Espelha index.html.
+      cbs = 0.12      // alíquota CBS (fração) quando reforma=true
     } = ctx;
 
     // Normalizador: se faltam alíquotas (ou ii=0), usa os campos planos do item
@@ -91,13 +93,17 @@ const Calc = (() => {
     const cifRS = fobItem * taxaCalc + freteItemRS;
 
     // ── Impostos de importação ────────────────────────────────────────────────
+    // Reforma 2027: PIS/COFINS-imp → CBS-imp (base CIF+II); IPI → 0; IBS 0,1% informativo.
     const ii     = cifRS * aliq.ii;
-    const ipi    = cifRS * aliq.ipi;
-    const pisImp = cifRS * aliq.pis_importacao;
-    const cofImp = cifRS * aliq.cofins_importacao;
+    const ipiEf  = reforma ? 0 : aliq.ipi;                 // IPI zera em 2027 (salvo ZFM, fora de escopo)
+    const ipi    = cifRS * ipiEf;
+    const pisImp = reforma ? 0 : cifRS * aliq.pis_importacao;
+    const cofImp = reforma ? 0 : cifRS * aliq.cofins_importacao;
+    const cbsImp = reforma ? (cifRS + ii) * cbs : 0;       // CBS-Importação (base CIF+II)
+    const ibsImp = reforma ? (cifRS + ii) * 0.001 : 0;     // IBS 0,1% — informativo, fora do custo
 
     // Total Valor Aduaneiro (CIF + tributos)
-    const totalValAdu = cifRS + ii + ipi + pisImp + cofImp;
+    const totalValAdu = cifRS + ii + ipi + pisImp + cofImp + cbsImp;
 
     // Siscomex rateado por FOB
     const siscomexRat = custos.siscomex * prop;
@@ -132,7 +138,12 @@ const Calc = (() => {
     const credIPI    = ipi;
     const credPIS    = pisImp;
     const credCOFINS = cofImp;
-    const credTotal  = (regime === 'presumido') ? 0 : (credIPI + credPIS + credCOFINS);
+    const credCBS    = cbsImp;
+    // Reforma: CBS é não-cumulativa → credita SEMPRE (Real e Presumido). Fora da reforma,
+    // mantém a regra atual (só o Real credita PIS/COFINS/IPI de importação).
+    const credTotal  = reforma
+      ? credCBS
+      : ((regime === 'presumido') ? 0 : (credIPI + credPIS + credCOFINS));
 
     // Custo final de importação (col45 da planilha)
     const custoImpTotal = custoProcesso - credTotal;
@@ -150,12 +161,13 @@ const Calc = (() => {
       pv = custoImpUnit / Math.max(0.001, 1 - margem);
       for (let i = 0; i < 300; i++) {
         const _com    = pv * comissaoPct;
-        const _ipiV   = pv * aliq.ipi / (1 + aliq.ipi);
+        const _ipiV   = pv * ipiEf / (1 + ipiEf);            // 0 em reforma
         const _icmsEf = pv * aliq.reg_espec_inter;
         const _bcV    = Math.max(0, pv - _ipiV - _icmsEf);
-        const _pisV   = _bcV * aliq.pis_venda;
-        const _cofV   = _bcV * aliq.cofins_venda;
-        const _o24    = custoImpUnit + _com + _pisV + _cofV + _icmsEf + _ipiV;
+        const _pisV   = reforma ? 0 : _bcV * aliq.pis_venda;
+        const _cofV   = reforma ? 0 : _bcV * aliq.cofins_venda;
+        const _cbsV   = reforma ? _bcV * cbs : 0;            // CBS de venda substitui PIS/COFINS
+        const _o24    = custoImpUnit + _com + _pisV + _cofV + _cbsV + _icmsEf + _ipiV;
         const _o26    = pv - _o24;
         // Base do IRPJ/CSLL por unidade: REAL = lucro efetivo; PRESUMIDO = 8% do PV.
         const _baseU  = (regime === 'presumido') ? (pv * 0.08) : Math.max(0, _o26);
@@ -172,13 +184,14 @@ const Calc = (() => {
 
     // ── Impostos de venda com PV convergido ──────────────────────────────────
     const com     = pv * comissaoPct;
-    const ipiV    = pv * aliq.ipi / (1 + aliq.ipi);
+    const ipiV    = pv * ipiEf / (1 + ipiEf);              // 0 em reforma
     const icmsEf  = pv * aliq.reg_espec_inter;
     const bcVenda = Math.max(0, pv - ipiV - icmsEf);
-    const pisV    = bcVenda * aliq.pis_venda;
-    const cofV    = bcVenda * aliq.cofins_venda;
+    const pisV    = reforma ? 0 : bcVenda * aliq.pis_venda;
+    const cofV    = reforma ? 0 : bcVenda * aliq.cofins_venda;
+    const cbsV    = reforma ? bcVenda * cbs : 0;           // CBS de venda (débito) — substitui PIS/COFINS
 
-    const o24       = custoImpUnit + com + pisV + cofV + icmsEf + ipiV;
+    const o24       = custoImpUnit + com + pisV + cofV + cbsV + icmsEf + ipiV;
     const o26       = pv - o24;
     // Base IRPJ/CSLL: REAL = lucro efetivo (o26×qtd); PRESUMIDO = 8% da receita (pv×qtd),
     // CSLL na mesma base de 8% (fiel à planilha, não 12%).
@@ -199,14 +212,14 @@ const Calc = (() => {
       // cambios
       freteItemRS, cifRS,
       // importação
-      ii, ipi, pisImp, cofImp, icmsImp,
+      ii, ipi, pisImp, cofImp, icmsImp, cbsImp, ibsImp,
       siscomexRat, afrmm, difFrete, despRat, agenteC, armazC, capatC, oplogC, frodC,
       cfRat, custoDesemb, custoProcesso,
-      credIPI, credPIS, credCOFINS, credTotal,
+      credIPI, credPIS, credCOFINS, credCBS, credTotal,
       custoImpTotal, custoImpUnit,
       // venda
       pv, pvUSD: pv / taxaCliente, pvTotal: pv * qtd,
-      com, ipiV, icmsEf, pisV, cofV,
+      com, ipiV, icmsEf, pisV, cofV, cbsV,
       o24, o26, csll, ir, irAdic,
       lucroLiqTotal, lucroUnit: lucroLiqTotal / qtd, margemReal
     };
