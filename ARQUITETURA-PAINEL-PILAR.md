@@ -183,7 +183,12 @@ Mesma forma do Omie + `origem:'generico'`. Base de alíquotas por produto/NCM.
 | `POST /api/ia/chat` | Chat com IA. Valida `fluxo` (`qualificacao`/`proposta`/`extracao`) + `mensagens`; teto de base64 (imagens); rate-limit 20/min; `systemPrompt` de `prompts/<fluxo>.md`; chama `chamarAnthropic`. |
 
 ### Auto-sync do `dados.json` (frontend → backend)
-No `painel.html`, `localStorage.setItem` é interceptado: mudança nas chaves do
+No `painel.html`, `localStorage.setItem` é interceptado **via `Storage.prototype.setItem`**
+(só age quando `this === localStorage`). **Não** usar `localStorage.setItem = fn`: no
+Safari/WebKit essa atribuição na instância é ignorada em silêncio → o hook nunca disparava,
+nenhum `POST /api/dados` saía e o frete/config "voltava" no próximo load (bug dez/2026; Chrome
+aceitava, por isso passou despercebido). `_lsSetOrig(k, v)` chama o setItem original do
+protótipo (grava no cache sem disparar sync). Mudança nas chaves do
 `_PILAR_KEYS` (`pilar_processos`, `pilar_config`, `pilar_descricoes_di`) registra a chave em
 `_syncKeys` e dispara `_apiSincronizar()` (debounce 400ms) → `POST /api/dados`. **Sync GRANULAR
 (dez/2026):** o POST envia **só as chaves que mudaram** (`_syncKeys`), não o store inteiro — o
@@ -980,7 +985,13 @@ Consome, **read-only**, endpoints do proxy:
 ---
 
 ## Deploy (resumo)
-VPS `/opt/pilar-calculadora`, Node + PM2 (`pm2 restart all`), nginx. Mudança só em
+VPS `/opt/pilar-calculadora`, Node + PM2 (processo `painel-proxy`), nginx. **Receita segura**
+(os `*.json` de dados são gitignorados, então o `reset` não os toca — **não** copiar o
+`dados.json` para `/tmp` e de volta: isso sobrescreve o arquivo vivo e perde saves feitos durante
+o deploy): `cd /opt/pilar-calculadora && git fetch origin main && git reset --hard origin/main &&
+pm2 restart painel-proxy`. Estáticos `.html`/`.js` saem com
+`Cache-Control: no-store, no-cache, must-revalidate` (o nginx repassa): deploy chega ao navegador
+no próximo load. Mudança só em
 `painel.html`/`index.html` → basta subir o arquivo. Mudança em `painel-proxy.js` (rota nova)
 → subir o proxy **e** reiniciar o PM2. Os `*.json` de dados vivem só no servidor
 (gitignorados) e entram na rotina de backup.

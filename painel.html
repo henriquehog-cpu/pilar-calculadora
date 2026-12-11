@@ -7806,11 +7806,16 @@ const _PILAR_KEYS = new Set(['pilar_processos','pilar_config','pilar_descricoes_
 let _syncTimer = null;
 const _syncKeys = new Set();   // só as chaves que realmente mudaram vão no próximo sync
 
-// Hook transparente: qualquer localStorage.setItem numa chave PILAR dispara sync
-const _lsSetOrig = localStorage.setItem.bind(localStorage);
-localStorage.setItem = function(key, value) {
-  _lsSetOrig(key, value);
-  if (_PILAR_KEYS.has(key)) {
+// Hook transparente: qualquer localStorage.setItem numa chave PILAR dispara sync.
+// O hook vai em Storage.prototype (NÃO em `localStorage.setItem = ...`): no Safari/WebKit
+// a atribuição direta na instância é IGNORADA em silêncio → nenhum POST saía e o frete/config
+// "voltava" no próximo load (Chrome aceitava, por isso passou despercebido). Só intercepta
+// a instância localStorage (sessionStorage segue intocado).
+const _lsProtoSetItem = Storage.prototype.setItem;
+const _lsSetOrig = (key, value) => _lsProtoSetItem.call(localStorage, key, value);
+Storage.prototype.setItem = function(key, value) {
+  _lsProtoSetItem.call(this, key, value);
+  if (this === localStorage && _PILAR_KEYS.has(key)) {
     _syncKeys.add(key);
     clearTimeout(_syncTimer);
     _syncTimer = setTimeout(_apiSincronizar, 400);

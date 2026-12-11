@@ -1212,7 +1212,11 @@ const server = http.createServer((req, res) => {
     const ext  = path.extname(filePath).toLowerCase();
     const mime = MIME[ext] || 'application/octet-stream';
     cors(res);
-    res.writeHead(200, { 'Content-Type': mime });
+    // HTML/JS do app nunca em cache: deploy novo chega ao navegador (Safari incluso) no
+    // próximo load, sem Cmd+Shift+R. Imagens/fontes seguem com o comportamento padrão.
+    const headers = { 'Content-Type': mime };
+    if (ext === '.html' || ext === '.js') headers['Cache-Control'] = 'no-store, no-cache, must-revalidate';
+    res.writeHead(200, headers);
     res.end(data);
   });
 });
