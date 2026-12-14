@@ -845,6 +845,16 @@ function dashPipelineRow(proc) {
 // Colunas: Processo, Cliente, Embarque, Chegada Porto, Chegada Cliente, FOB USD, Próximo Evento.
 function dashPipelineExport() {
   const ativos = JSON.parse(localStorage.getItem('pilar_processos') || '[]').filter(p => p.status === 'ativo');
+  // FUP: ordena por data de Chegada ao Cliente (crescente, ISO ordena cronologicamente).
+  // Processos sem a data vão para o fim. Só afeta o relatório — a tela mantém sua ordem.
+  const chavChegada = p => p.dados_gerais?.prev_chegada_cliente || '';
+  ativos.sort((a, b) => {
+    const ka = chavChegada(a), kb = chavChegada(b);
+    if (!ka && !kb) return 0;
+    if (!ka) return 1;
+    if (!kb) return -1;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
   const brDate = s => s ? new Date(s + 'T12:00').toLocaleDateString('pt-BR') : '—';
   const header = ['Processo', 'Cliente', 'Embarque', 'Chegada Porto', 'Chegada Cliente', 'FOB USD', 'Próximo Evento'];
   const rows = ativos.map(p => {

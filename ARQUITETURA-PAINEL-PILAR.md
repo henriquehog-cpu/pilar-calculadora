@@ -219,7 +219,8 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
 - **Dashboard** (`renderDashboard`) — visão geral, alertas, atalhos. O card "Processos Ativos —
   Pipeline" tem botões **Excel** e **PDF** (dez/2026): `dashPipelineExport()` monta os dados em texto
   dos processos ATIVOS (Processo, Cliente, Embarque, Chegada Porto, Chegada Cliente, FOB USD, Próximo
-  Evento — datas BR, FOB número, próximo evento via `dashProximoEvento` sem HTML). `dashExportExcel`
+  Evento — datas BR, FOB número, próximo evento via `dashProximoEvento` sem HTML), **ordenados por
+  Chegada ao Cliente crescente** (FUP; sem data por último — só no relatório, a tela mantém a ordem). `dashExportExcel`
   usa xlsx-js-style (cabeçalho turquesa, FOB numérico, autofiltro) e `dashExportPDF` usa **html2pdf**
   (CDN adicionado ao `painel.html`, mesma versão 0.12.1 da Calculadora) numa tabela A4 paisagem. Só
   leitura; nomes `Pipeline_Processos_<data>.xlsx/.pdf`.
