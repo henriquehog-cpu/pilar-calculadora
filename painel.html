@@ -856,16 +856,13 @@ function dashPipelineExport() {
     return ka < kb ? -1 : ka > kb ? 1 : 0;
   });
   const brDate = s => s ? new Date(s + 'T12:00').toLocaleDateString('pt-BR') : '—';
-  const header = ['Processo', 'Cliente', 'Embarque', 'Chegada Porto', 'Chegada Cliente', 'FOB USD', 'Próximo Evento'];
+  const header = ['Processo', 'Cliente', 'Embarque', 'Chegada Porto', 'Chegada Cliente'];
   const rows = ativos.map(p => {
     const g = p.dados_gerais || {};
-    const fob = p.resultado?.fob_total_usd ||
-      (p.itens || []).reduce((s, it) => s + (it.quantidade || 0) * (it.fob_unit_usd || 0), 0);
-    const prox = dashProximoEvento(p).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() || '—';
     return {
       numero: p.numero || '—', cliente: g.cliente || '—',
       embarque: brDate(g.prev_embarque), porto: brDate(g.prev_chegada_porto),
-      cliente_data: brDate(g.prev_chegada_cliente), fob: fob, prox
+      cliente_data: brDate(g.prev_chegada_cliente)
     };
   });
   return { header, rows };
@@ -877,10 +874,10 @@ function dashExportExcel() {
   const { header, rows } = dashPipelineExport();
   if (!rows.length) { toast('Nenhum processo ativo para exportar.'); return; }
   const aoa = [header];
-  rows.forEach(r => aoa.push([r.numero, r.cliente, r.embarque, r.porto, r.cliente_data, r.fob, r.prox]));
+  rows.forEach(r => aoa.push([r.numero, r.cliente, r.embarque, r.porto, r.cliente_data]));
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{ wch: 15 }, { wch: 26 }, { wch: 13 }, { wch: 14 }, { wch: 15 }, { wch: 14 }, { wch: 26 }];
+  ws['!cols'] = [{ wch: 15 }, { wch: 26 }, { wch: 13 }, { wch: 14 }, { wch: 15 }];
   const NCOLS = header.length;
   const thin = { style: 'thin', color: { rgb: 'BFBFBF' } };
   const bThin = { top: thin, bottom: thin, left: thin, right: thin };
@@ -888,19 +885,17 @@ function dashExportExcel() {
   for (let c = 0; c < NCOLS; c++) cell(0, c).s = {
     font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: 'FFFFFF' } },
     fill: { patternType: 'solid', fgColor: { rgb: '00B0C8' } },
-    alignment: { horizontal: c === 5 ? 'right' : 'left', vertical: 'center' }, border: bThin
+    alignment: { horizontal: 'left', vertical: 'center' }, border: bThin
   };
   rows.forEach((r, i) => {
     const rr = i + 1, bg = i % 2 ? 'F2F7F9' : 'FFFFFF';
     for (let c = 0; c < NCOLS; c++) {
-      const cc = cell(rr, c);
-      cc.s = {
+      cell(rr, c).s = {
         font: { name: 'Calibri', sz: 10, color: { rgb: '000000' } },
         fill: { patternType: 'solid', fgColor: { rgb: bg } },
-        alignment: { horizontal: c === 5 ? 'right' : 'left', vertical: 'center' }, border: bThin
+        alignment: { horizontal: 'left', vertical: 'center' }, border: bThin
       };
     }
-    cell(rr, 5).t = 'n'; cell(rr, 5).z = '#,##0.00';   // FOB como número
   });
   ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: NCOLS - 1 } }) };
   const hoje = new Date().toISOString().slice(0, 10);
@@ -915,11 +910,10 @@ function dashExportPDF() {
   if (!rows.length) { toast('Nenhum processo ativo para exportar.'); return; }
   const hojeBR = new Date().toLocaleDateString('pt-BR');
   const esc = s => String(s).replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
-  const th = header.map((h, i) => `<th style="text-align:${i === 5 ? 'right' : 'left'}">${esc(h)}</th>`).join('');
+  const th = header.map(h => `<th style="text-align:left">${esc(h)}</th>`).join('');
   const trs = rows.map(r => `<tr>
       <td style="font-weight:700">${esc(r.numero)}</td><td>${esc(r.cliente)}</td>
       <td>${esc(r.embarque)}</td><td>${esc(r.porto)}</td><td>${esc(r.cliente_data)}</td>
-      <td style="text-align:right">USD ${fmtN(r.fob)}</td><td>${esc(r.prox)}</td>
     </tr>`).join('');
   const html = `
     <div style="font-family:Arial,Helvetica,sans-serif;color:#1a2b3c;padding:4px">
