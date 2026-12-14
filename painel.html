@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PILAR Imports — Painel Operacional</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.12.1/html2pdf.bundle.min.js" integrity="sha512-D25Z8/1q2z65ZpJ3NzY6XiPZfwjhbv34OTQHDIZd+KPK+uWCovGt+fMkSzW8ArzCMFUgZt6Cdu7qoXNuy6a2GA==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script src="painel/js/calc.js"></script>
 <script src="painel/js/calc-processo.js"></script>
 <style>
@@ -636,8 +637,14 @@ function renderDashboard() {
     </div>
 
     <div class="card" style="margin-bottom:0">
-      <div class="card-hd">Processos Ativos — Pipeline</div>
-      <div style="overflow-x:auto">
+      <div class="card-hd" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <span>Processos Ativos — Pipeline</span>
+        <span style="display:inline-flex;gap:8px">
+          <button class="btn btn-s btn-sm" onclick="dashExportExcel()" title="Baixar o pipeline em Excel (.xlsx)">📊 Excel</button>
+          <button class="btn btn-s btn-sm" onclick="dashExportPDF()" title="Baixar o pipeline em PDF">📄 PDF</button>
+        </span>
+      </div>
+      <div id="dash-pipe-wrap" style="overflow-x:auto">
         <table class="tbl">
           <thead><tr>
             <th>Processo</th><th>Cliente</th>
@@ -831,6 +838,101 @@ function dashPipelineRow(proc) {
     <td style="text-align:right;font-variant-numeric:tabular-nums">USD ${fmtN(fob)}</td>
     <td style="min-width:140px">${dashProximoEvento(proc)}</td>
   </tr>`;
+}
+
+// ── Export do Pipeline (Excel + PDF) ─────────────────────────────────────────
+// Dados em texto puro dos processos ATIVOS (mesma ordem/fonte do pipeline da tela).
+// Colunas: Processo, Cliente, Embarque, Chegada Porto, Chegada Cliente, FOB USD, Próximo Evento.
+function dashPipelineExport() {
+  const ativos = JSON.parse(localStorage.getItem('pilar_processos') || '[]').filter(p => p.status === 'ativo');
+  const brDate = s => s ? new Date(s + 'T12:00').toLocaleDateString('pt-BR') : '—';
+  const header = ['Processo', 'Cliente', 'Embarque', 'Chegada Porto', 'Chegada Cliente', 'FOB USD', 'Próximo Evento'];
+  const rows = ativos.map(p => {
+    const g = p.dados_gerais || {};
+    const fob = p.resultado?.fob_total_usd ||
+      (p.itens || []).reduce((s, it) => s + (it.quantidade || 0) * (it.fob_unit_usd || 0), 0);
+    const prox = dashProximoEvento(p).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() || '—';
+    return {
+      numero: p.numero || '—', cliente: g.cliente || '—',
+      embarque: brDate(g.prev_embarque), porto: brDate(g.prev_chegada_porto),
+      cliente_data: brDate(g.prev_chegada_cliente), fob: fob, prox
+    };
+  });
+  return { header, rows };
+}
+
+// Excel (.xlsx) — xlsx-js-style (já carregado). Cabeçalho turquesa, FOB como número, autofiltro.
+function dashExportExcel() {
+  if (typeof XLSX === 'undefined') { toast('Planilha (SheetJS) não carregada.'); return; }
+  const { header, rows } = dashPipelineExport();
+  if (!rows.length) { toast('Nenhum processo ativo para exportar.'); return; }
+  const aoa = [header];
+  rows.forEach(r => aoa.push([r.numero, r.cliente, r.embarque, r.porto, r.cliente_data, r.fob, r.prox]));
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 15 }, { wch: 26 }, { wch: 13 }, { wch: 14 }, { wch: 15 }, { wch: 14 }, { wch: 26 }];
+  const NCOLS = header.length;
+  const thin = { style: 'thin', color: { rgb: 'BFBFBF' } };
+  const bThin = { top: thin, bottom: thin, left: thin, right: thin };
+  const cell = (r, c) => { const a = XLSX.utils.encode_cell({ r, c }); if (!ws[a]) ws[a] = { t: 's', v: '' }; return ws[a]; };
+  for (let c = 0; c < NCOLS; c++) cell(0, c).s = {
+    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: 'FFFFFF' } },
+    fill: { patternType: 'solid', fgColor: { rgb: '00B0C8' } },
+    alignment: { horizontal: c === 5 ? 'right' : 'left', vertical: 'center' }, border: bThin
+  };
+  rows.forEach((r, i) => {
+    const rr = i + 1, bg = i % 2 ? 'F2F7F9' : 'FFFFFF';
+    for (let c = 0; c < NCOLS; c++) {
+      const cc = cell(rr, c);
+      cc.s = {
+        font: { name: 'Calibri', sz: 10, color: { rgb: '000000' } },
+        fill: { patternType: 'solid', fgColor: { rgb: bg } },
+        alignment: { horizontal: c === 5 ? 'right' : 'left', vertical: 'center' }, border: bThin
+      };
+    }
+    cell(rr, 5).t = 'n'; cell(rr, 5).z = '#,##0.00';   // FOB como número
+  });
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: rows.length, c: NCOLS - 1 } }) };
+  const hoje = new Date().toISOString().slice(0, 10);
+  XLSX.utils.book_append_sheet(wb, ws, 'Pipeline');
+  XLSX.writeFile(wb, `Pipeline_Processos_${hoje}.xlsx`);
+}
+
+// PDF — html2pdf (já carregado). Monta uma tabela limpa (paisagem) e salva.
+function dashExportPDF() {
+  if (typeof html2pdf === 'undefined') { toast('Gerador de PDF não carregado.'); return; }
+  const { header, rows } = dashPipelineExport();
+  if (!rows.length) { toast('Nenhum processo ativo para exportar.'); return; }
+  const hojeBR = new Date().toLocaleDateString('pt-BR');
+  const esc = s => String(s).replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
+  const th = header.map((h, i) => `<th style="text-align:${i === 5 ? 'right' : 'left'}">${esc(h)}</th>`).join('');
+  const trs = rows.map(r => `<tr>
+      <td style="font-weight:700">${esc(r.numero)}</td><td>${esc(r.cliente)}</td>
+      <td>${esc(r.embarque)}</td><td>${esc(r.porto)}</td><td>${esc(r.cliente_data)}</td>
+      <td style="text-align:right">USD ${fmtN(r.fob)}</td><td>${esc(r.prox)}</td>
+    </tr>`).join('');
+  const html = `
+    <div style="font-family:Arial,Helvetica,sans-serif;color:#1a2b3c;padding:4px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
+        <div style="font-size:16px;font-weight:700;color:#00808f">PILAR Imports — Pipeline de Processos Ativos</div>
+        <div style="font-size:11px;color:#667">Gerado em ${hojeBR} · ${rows.length} processo(s)</div>
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:10px">
+        <thead><tr style="background:#2b3a4a;color:#fff">${th}</tr></thead>
+        <tbody>${trs}</tbody>
+      </table>
+    </div>`;
+  const holder = document.createElement('div');
+  holder.style.cssText = 'position:fixed;left:-99999px;top:0;width:1050px;background:#fff';
+  holder.innerHTML = html;
+  holder.querySelectorAll('th,td').forEach(el => { el.style.border = '1px solid #cdd6dd'; el.style.padding = '5px 7px'; });
+  document.body.appendChild(holder);
+  const hoje = new Date().toISOString().slice(0, 10);
+  html2pdf().set({
+    margin: 8, filename: `Pipeline_Processos_${hoje}.pdf`,
+    image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2 },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
+  }).from(holder.firstElementChild).save().then(() => holder.remove()).catch(() => holder.remove());
 }
 
 // ── Configurações ──────────────────────────────────────────────────────────

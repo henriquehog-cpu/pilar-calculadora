@@ -216,7 +216,13 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
   (`pilar_*`), sem disparar o hook de sync.
 
 ### Telas (`render*`)
-- **Dashboard** (`renderDashboard`) — visão geral, alertas, atalhos.
+- **Dashboard** (`renderDashboard`) — visão geral, alertas, atalhos. O card "Processos Ativos —
+  Pipeline" tem botões **Excel** e **PDF** (dez/2026): `dashPipelineExport()` monta os dados em texto
+  dos processos ATIVOS (Processo, Cliente, Embarque, Chegada Porto, Chegada Cliente, FOB USD, Próximo
+  Evento — datas BR, FOB número, próximo evento via `dashProximoEvento` sem HTML). `dashExportExcel`
+  usa xlsx-js-style (cabeçalho turquesa, FOB numérico, autofiltro) e `dashExportPDF` usa **html2pdf**
+  (CDN adicionado ao `painel.html`, mesma versão 0.12.1 da Calculadora) numa tabela A4 paisagem. Só
+  leitura; nomes `Pipeline_Processos_<data>.xlsx/.pdf`.
 - **Relatório Geral** (`renderRelatorioGeral`) — consolidado imprimível.
 - **Processos** (`renderProcessos`) — lista/tabela filtrável; abre um processo.
 - **Novo/Editar Processo** (`renderNovoProcesso`) — o formulário grande (dados gerais,
