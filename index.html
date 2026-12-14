@@ -702,12 +702,16 @@ function getSimState() {
     cot_custos_imp: document.getElementById('cot_custos_imp')?.checked === true,
     items: itemIds.map(id => ({
       prod:   document.getElementById('prod_'  + id)?.value || '',
+      ncm:    document.getElementById('ncm_'   + id)?.value || '',
       qtd:    n('qtd_'   + id),
       fob:    n('fob_'   + id),
       cont:   n('cont_'  + id),
       peso:   n('peso_'  + id),
       frod:   n('frod_'  + id),
       margem: n('margem_'+ id),
+      // Alíquotas do item (frações) — torna a simulação self-contained: reabre com os
+      // mesmos impostos mesmo que o produto não esteja no catálogo (usado pela Astrid/API).
+      aliquotas: itemAliq[id] ? { ...itemAliq[id] } : undefined,
       // PV manual: preserva o preço de venda fixado pelo usuário (senão o load recalcula
       // e o PV diverge, pois a margem derivada usa base de custo diferente do loop).
       pvusd:     n('pvusd_' + id),
@@ -776,14 +780,33 @@ function applySimState(state) {
       set('pvusd_' + id, '');
       pvManual[id] = false;
     }
-    if (it.prod) {
-      const match = produtos.find(p => p.produto === it.prod);
-      if (match) {
-        setAliq(id, match);
-        cadRender(id, 'readonly');   // quadro recolhido (badges + botão Editar)
-        const _c = document.getElementById('cadastro_' + id);
-        if (_c) _c.dataset.state = 'ro:' + (it.prod || '').trim();
-      }
+    // Alíquotas por item, em ordem de prioridade:
+    //  1) produto do catálogo (casa pelo nome → card readonly, comportamento histórico);
+    //  2) it.aliquotas (frações) — simulação self-contained (round-trip / API);
+    //  3) it.ncm + state.ncm_aliquotas (tabela NCM→% — formato da Astrid: {ii,ipi,pis,cofins});
+    //  4) só it.ncm → preenche o campo NCM (alíquotas ficam no default).
+    const _match = it.prod ? produtos.find(p => p.produto === it.prod) : null;
+    if (_match) {
+      setAliq(id, _match);
+      cadRender(id, 'readonly');   // quadro recolhido (badges + botão Editar)
+      const _c = document.getElementById('cadastro_' + id);
+      if (_c) _c.dataset.state = 'ro:' + (it.prod || '').trim();
+    } else if (it.aliquotas && typeof it.aliquotas === 'object') {
+      itemAliq[id] = { ...defaultAliq(), ...it.aliquotas };
+      const _n = document.getElementById('ncm_' + id); if (_n) _n.value = it.ncm || '';
+      renderAliqTags(id);
+    } else if (it.ncm && state.ncm_aliquotas && state.ncm_aliquotas[it.ncm]) {
+      const _t = state.ncm_aliquotas[it.ncm];
+      const pct = (vv, dd) => (vv != null ? Number(vv) : dd) / 100;   // tabela em %, converte p/ fração
+      setAliq(id, {
+        ncm: it.ncm,
+        ii: pct(_t.ii, 0), ipi: pct(_t.ipi, 0),
+        pis_importacao: pct(_t.pis, 2.1), cofins_importacao: pct(_t.cofins, 9.65),
+        icms_inter: pct(_t.icms_inter, 4), icms_intra: pct(_t.icms_intra, 18),
+        reg_espec_inter: pct(_t.reg_espec_inter, 1.5), reg_espec_intra: pct(_t.reg_espec_intra, 14)
+      });
+    } else if (it.ncm) {
+      const _n = document.getElementById('ncm_' + id); if (_n) _n.value = it.ncm;
     }
   });
   // Frete rodoviário virou único no processo. Mostra o valor dos itens:

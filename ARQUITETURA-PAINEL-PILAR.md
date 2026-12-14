@@ -48,7 +48,14 @@ Todos vivem na raiz do projeto no servidor, **gitignorados** (dado, não código
 Lido por `lerDados()` (garante as chaves-array). Chaves:
 - `pilar_processos: []` — os processos de importação (ver schema abaixo).
 - `pilar_demandas: []` — demandas/cotações (Nova Demanda).
-- `pilar_simulacoes: []` — simulações da Calculadora.
+- `pilar_simulacoes: []` — simulações (cotações) da Calculadora. Cada item = `{ id, nome, ...getSimState() }`.
+  **Schema estendido p/ criação via API (dez/2026, ex.: Astrid):** cada `items[]` agora carrega `ncm`
+  e `aliquotas` (frações — `itemAliq`: ii, ipi, pis_imp, cof_imp, icms_inter/intra, reg_espec_inter/intra),
+  tornando a sim **self-contained** (reabre com os mesmos impostos sem depender do catálogo). No
+  `applySimState` a alíquota do item resolve por prioridade: (1) produto do catálogo pelo nome; (2)
+  `item.aliquotas` (frações); (3) `item.ncm` + um mapa de topo `ncm_aliquotas` (NCM → `{ii,ipi,pis,cofins}`
+  em **%** — formato da planilha da Astrid; ICMS/reg.espec. caem no default se omitidos); (4) só `item.ncm`.
+  `getSimState` salva `ncm`+`aliquotas` por item. Criação: `POST /api/simulacoes` (array, merge por id).
 - `pilar_config: {}` — configurações; inclui `frete_referencia` (frete 40'HC de
   referência, alimentado pela Astrid **ou lançado à mão** em Configurações) e `defaults`
   (custos operacionais padrão). Forma: `frete_referencia = { atual: {valor_usd, data},
