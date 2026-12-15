@@ -562,6 +562,29 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
 evento; numerário = 1 consolidado/processo), usando `data_realizada` se houver, senão
 `data_prevista`. Alimenta a linha do tempo e o `fcExportarExcel`.
 
+### Trava de câmbio fechado (seção 5 — pagamentos ao fornecedor)
+Regra: **câmbio fechado → o dólar da parcela não muda.** Condição da trava
+(`_fcCambioFechado(p)`): **`status === 'pago' && cambio > 0`** — todo fechamento real
+(memorando 🏦 / Câmbio › Em Aberto / taxa digitada) grava `cambio > 0`; o "✓ Pago" rápido
+sem taxa (`cambio = 0`) **não** trava (segue editável até fechar um câmbio de verdade).
+- **Avaliada no render** (`fcRenderPagamentos` → `_fcPagTravadas`, WeakSet; consulta via
+  `_fcPagTravada(p)`): assim digitar a taxa numa parcela "✓ Pago" não trava no 1º dígito;
+  ela trava no próximo render (salvar/reabrir o processo ou troca de status).
+- **UI:** %, USD e taxa ficam `readonly` (fundo cinza, 🔒, tooltip "Câmbio fechado — valor
+  em dólar travado"). Descrição, data, status e ✕ seguem como antes. Parcelas não
+  travadas: HTML idêntico ao anterior.
+- **Guarda:** `fcChangePagamento` faz early-return (toast "Parcela com câmbio fechado —
+  valor travado") para `percentual`/`valor_usd`/`cambio` em parcela travada. Troca de
+  status que entra/sai de `pago` redesenha a tabela (trava aparece/some na hora).
+- **🏦 não re-fecha:** `mcAbrirParcela` recusa parcela travada (aponta p/ Rastreabilidade);
+  `mcPrint` e `mcAplicarNaParcela` também recusam (sem memorando duplicado no
+  `cambios.json`, sem sobrescrever taxa/USD).
+- **Sem recálculo em massa:** nada reescreve `valor_usd` de parcela por mudança de
+  FOB/itens (`fcFobTotal` só é lido ao editar o %; `_derivarCaixa` só mexe em datas e pula
+  finalizadas). Câmbio › Em Aberto já ignora/pula `pago`.
+- **Destravar** = select de status `pago → previsto` (único caminho; não há estorno
+  formal). O memorando gravado permanece no `cambios.json` (append-only).
+
 ### Régua de datas derivadas (`_derivarOperacional` / `_derivarCaixa` / numerário)
 Derivação estimada de `data_prevista`, usada por `npDerivarDatas` (tela, sobre inputs +
 `_fc*`) e por `derivarDatasProcesso` (objeto processo). Modo `'vazios'` só completa
