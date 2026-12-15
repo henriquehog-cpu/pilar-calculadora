@@ -2717,7 +2717,8 @@ function renderProcessos() {
           ? `<a class="btn btn-s btn-sm" href="${esc(link)}" target="_blank" rel="noopener" title="Abrir pasta no OneDrive" style="margin-right:4px">📁</a>`
           : '';
         return `<tr>
-          <td style="font-weight:600">${p.numero||'—'}</td>
+          <td onclick="procEditar(${p.id})" title="Abrir ${esc(p.numero||'')}"
+              style="font-weight:600;cursor:pointer;color:var(--turquesa-dark);text-decoration:underline">${p.numero||'—'}</td>
           <td>${g.cliente||'—'}</td>
           <td>${g.fornecedor||'—'}</td>
           <td>${data}</td>
@@ -2726,8 +2727,7 @@ function renderProcessos() {
           <td style="text-align:center">${npDocsBadge(p)}</td>
           <td style="text-align:right;font-variant-numeric:tabular-nums">USD ${fmtN(fob)}</td>
           <td style="text-align:right;white-space:nowrap">
-            ${btnDocs}<button onclick="procEditar(${p.id})" class="btn btn-s btn-sm" style="margin-right:4px">✎ Editar</button>
-            <button onclick="procDeletar(${p.id})" title="Excluir" style="background:none;border:none;cursor:pointer;color:#c62828;font-size:16px;padding:2px 6px;vertical-align:middle">🗑</button>
+            ${btnDocs}<button onclick="procDeletar(${p.id})" title="Excluir" style="background:none;border:none;cursor:pointer;color:#c62828;font-size:16px;padding:2px 6px;vertical-align:middle">🗑</button>
           </td>
         </tr>`;
       }).join('');
