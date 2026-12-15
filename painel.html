@@ -3488,11 +3488,14 @@ function fcRenderConsolidado() {
       }).join(''));
 }
 
-function fcFobTotal() {
-  if (!_fcProcesso) return 0;
-  if (_fcProcesso.resultado?.fob_total_usd) return _fcProcesso.resultado.fob_total_usd;
-  return (_fcProcesso.itens||[]).reduce((s,it) => s+(it.quantidade||0)*(it.fob_unit_usd||0), 0);
+// FOB total (USD) de um processo qualquer — base dos pagamentos ao fornecedor.
+// Pura: usada pela seção 5 (fcFobTotal) e pela aba Câmbio › Em Aberto.
+function _fobTotalProc(proc) {
+  if (!proc) return 0;
+  if (proc.resultado?.fob_total_usd) return proc.resultado.fob_total_usd;
+  return (proc.itens||[]).reduce((s,it) => s+(it.quantidade||0)*(it.fob_unit_usd||0), 0);
 }
+function fcFobTotal() { return _fobTotalProc(_fcProcesso); }
 
 // Inicializa o estado de caixa (_fc*) a partir de um objeto processo (salvo, na
 // edição; ou snapshot do form, no novo). SEM auto-gerar parcelas: processo sem
@@ -6767,12 +6770,12 @@ function cambioModalidadeTxt(mod) {
   return s;
 }
 
-function renderCambio() {
+function cambioRenderRastreabilidade() {
   const regs = _cambios();
   _cbFiltroProc = ''; _cbFiltroForn = ''; _cbDe = ''; _cbAte = '';
 
   if (!regs.length) {
-    document.getElementById('vc').innerHTML = `
+    document.getElementById('cb-aba').innerHTML = `
       <div style="max-width:1100px">
         <h2 style="font-size:18px;font-weight:700;margin-bottom:20px">Câmbio — Rastreabilidade</h2>
         <div class="card"><div class="card-bd" style="text-align:center;padding:48px;color:var(--cinza-med)">
@@ -6788,7 +6791,7 @@ function renderCambio() {
   const procOpts = uniq(regs, r => r.processo_num).map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
   const fornOpts = uniq(regs, r => r.fornecedor).map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
 
-  document.getElementById('vc').innerHTML = `
+  document.getElementById('cb-aba').innerHTML = `
     <div style="max-width:1180px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px">
         <h2 style="font-size:18px;font-weight:700">Câmbio — Rastreabilidade</h2>
@@ -6979,6 +6982,513 @@ function cambioExportarExcel() {
   const hoje = new Date().toISOString().slice(0, 10);
   const nome = `Cambio_${_cbFiltroProc || _cbFiltroForn || 'todos'}_${hoje}.xlsx`;
   XLSX.utils.book_append_sheet(wb, ws, 'Câmbio');
+  XLSX.writeFile(wb, nome);
+  toast(`✓ Excel gerado: ${nome}`);
+}
+
+// ── Câmbio — tela com 2 abas: «Em Aberto» (padrão) e «Rastreabilidade» (2C) ───
+// Mesma rota #/cambio. A Rastreabilidade é a tela 2C intacta (cambioRenderRastreabilidade),
+// só renderizada dentro de #cb-aba. A aba Em Aberto lista as parcelas da seção 5 de TODOS
+// os processos com status !== 'pago', simula R$ a uma taxa e fecha o câmbio em lote
+// reutilizando o contrato do memorando (mcBuildMemorando/mcBuildRegistro/_apiSalvarCambio).
+let _cbAba = 'aberto';
+
+function renderCambio() {
+  _cbAba = 'aberto';
+  _caFiltroForn = ''; _caFiltroProc = ''; _caDe = ''; _caAte = '';
+  _caSel = new Set();
+  cambioMostrarAba(_cbAba);
+}
+
+function cambioMostrarAba(aba) {
+  _cbAba = aba;
+  const tab = (id, label) => `<button class="btn ${_cbAba === id ? 'btn-p' : 'btn-s'} btn-sm" onclick="cambioMostrarAba('${id}')">${label}</button>`;
+  document.getElementById('vc').innerHTML = `
+    <div style="display:flex;gap:8px;margin-bottom:16px">
+      ${tab('aberto', '💱 Em Aberto')}${tab('rastreabilidade', '📜 Rastreabilidade')}
+    </div>
+    <div id="cb-aba"></div>`;
+  if (aba === 'rastreabilidade') {
+    _cbFiltroProc = ''; _cbFiltroForn = ''; _cbDe = ''; _cbAte = '';
+    cambioRenderRastreabilidade();
+  } else {
+    cambioRenderAberto();
+  }
+}
+
+// ── Aba «Em Aberto» ───────────────────────────────────────────────────────────
+let _caFiltroForn = '', _caFiltroProc = '', _caDe = '', _caAte = '';
+let _caTaxa = 0;            // taxa de SIMULAÇÃO (R$/USD) — só tela, nunca gravada
+let _caSel  = new Set();    // chaves das parcelas selecionadas
+let _caLista = [];          // lista filtrada atualmente renderizada (índices dos onclick)
+let _caGrupos = [];         // [{ fornecedor, itens:[idx em _caLista] }]
+
+// USD da parcela = o valor_usd gravado (o que a seção 5 mostra). Só se ele estiver
+// zerado e não for manual, deriva pela mesma regra da seção 5: FOB × percentual.
+function _caUsdParcela(p, proc) {
+  if ((p.valor_usd || 0) > 0 || p.usd_manual) return p.valor_usd || 0;
+  return _fobTotalProc(proc) * (p.percentual || 0);
+}
+
+// Todas as parcelas de pagamento ao fornecedor ainda não pagas, de todos os processos.
+function _caColetar() {
+  let procs = [];
+  try { procs = JSON.parse(localStorage.getItem('pilar_processos') || '[]'); } catch {}
+  const out = [];
+  procs.forEach(proc => (Array.isArray(proc.pagamentos_fornecedor) ? proc.pagamentos_fornecedor : []).forEach((p, i) => {
+    if (!p || p.status === 'pago') return;
+    out.push({
+      key:           `${proc.id}|${p.id != null ? p.id : 'i' + i}`,
+      proc_id:       proc.id,
+      numero:        proc.numero || '',
+      fornecedor:    (proc.dados_gerais?.fornecedor || '').trim() || '(sem fornecedor)',
+      parcela_id:    p.id != null ? p.id : null,
+      idx:           i,
+      descricao:     p.descricao || '',
+      data_prevista: (p.data_prevista || '').slice(0, 10),
+      status:        p.status || 'previsto',
+      usd:           _caUsdParcela(p, proc)
+    });
+  }));
+  return out;
+}
+
+function cambioAbertoFiltrada() {
+  return _caColetar().filter(x => {
+    if (_caFiltroForn && x.fornecedor !== _caFiltroForn) return false;
+    if (_caFiltroProc && x.numero !== _caFiltroProc) return false;
+    if (_caDe  && (!x.data_prevista || x.data_prevista < _caDe))  return false;
+    if (_caAte && (!x.data_prevista || x.data_prevista > _caAte)) return false;
+    return true;
+  }).sort((a, b) => a.fornecedor.localeCompare(b.fornecedor)
+                 || (a.data_prevista || '9999').localeCompare(b.data_prevista || '9999')
+                 || a.numero.localeCompare(b.numero));
+}
+
+function cambioRenderAberto() {
+  const todos = _caColetar();
+  const uniq = key => [...new Set(todos.map(key).filter(Boolean))].sort();
+  const opt = (v, sel) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(v)}</option>`;
+  const fornOpts = uniq(x => x.fornecedor).map(v => opt(v, _caFiltroForn)).join('');
+  const procOpts = uniq(x => x.numero).map(v => opt(v, _caFiltroProc)).join('');
+
+  document.getElementById('cb-aba').innerHTML = `
+    <div style="max-width:1180px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px">
+        <h2 style="font-size:18px;font-weight:700">Câmbio — Em Aberto</h2>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-s btn-sm" onclick="cambioAbertoExportarExcel()" title="Exporta as parcelas filtradas com a simulação à taxa informada">📊 Exportar Excel</button>
+          <button class="btn btn-p btn-sm" id="ca-btn-fechar" onclick="cambioAbertoAbrirFechamento()">🏦 Fechar câmbio selecionados</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <div class="card-bd" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+          <div class="field" style="margin:0"><label>Taxa de simulação (R$/USD)</label>
+            <div style="display:flex;gap:6px">
+              <input type="number" id="ca-taxa" step="0.0001" min="0" placeholder="0,0000" style="width:110px"
+                value="${_caTaxa > 0 ? _caTaxa.toFixed(4) : ''}" oninput="cambioAbertoSetTaxa()">
+              <button class="btn btn-s btn-sm" style="white-space:nowrap" onclick="cambioAbertoPTAX()" title="Buscar a PTAX de venda (BCB)">PTAX ↓</button>
+            </div></div>
+          <div class="field" style="margin:0"><label>Fornecedor</label>
+            <select id="ca-f-forn" onchange="cambioAbertoSetFiltro()"><option value="">Todos</option>${fornOpts}</select></div>
+          <div class="field" style="margin:0"><label>Processo</label>
+            <select id="ca-f-proc" onchange="cambioAbertoSetFiltro()"><option value="">Todos</option>${procOpts}</select></div>
+          <div class="field" style="margin:0"><label>Vencimento — de</label>
+            <input type="date" id="ca-f-de" value="${_caDe}" onchange="cambioAbertoSetFiltro()"></div>
+          <div class="field" style="margin:0"><label>até</label>
+            <input type="date" id="ca-f-ate" value="${_caAte}" onchange="cambioAbertoSetFiltro()"></div>
+          <button class="btn btn-s btn-sm" onclick="cambioAbertoLimparFiltros()">Limpar filtros</button>
+          <span id="ca-count" style="font-size:12px;color:var(--cinza-med);margin-left:auto"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="overflow-x:auto">
+          <table class="items-tbl" style="font-size:13px;width:100%">
+            <thead><tr>
+              <th style="width:28px"></th><th>Processo</th><th>Parcela</th><th>Vencimento</th><th>Status</th>
+              <th style="text-align:right">Valor USD</th><th style="text-align:right">R$ simulado</th>
+            </tr></thead>
+            <tbody id="ca-tbody"></tbody>
+            <tfoot id="ca-tfoot"></tfoot>
+          </table>
+        </div>
+      </div>
+      <div style="font-size:11px;color:var(--cinza-med);margin-top:8px">
+        Simulação não grava nada. Clique na linha para abrir o processo. "Fechar câmbio" marca as parcelas como pagas e registra o memorando (aparece na Rastreabilidade).
+      </div>
+    </div>`;
+
+  cambioAbertoRenderTabela();
+  if (!(_caTaxa > 0)) cambioAbertoPTAX();   // 1ª abertura: sugere a PTAX (offline → segue manual)
+}
+
+// PTAX via fetchPTAX (BCB). Falha de rede → placeholder 'indisponível', campo segue editável.
+async function cambioAbertoPTAX() {
+  try { await fetchPTAX('ca-taxa'); } catch {}
+  cambioAbertoSetTaxa();
+}
+
+function cambioAbertoSetTaxa() {
+  _caTaxa = parseFloat(document.getElementById('ca-taxa')?.value) || 0;
+  cambioAbertoRenderTabela();
+}
+
+function cambioAbertoSetFiltro() {
+  _caFiltroForn = document.getElementById('ca-f-forn')?.value || '';
+  _caFiltroProc = document.getElementById('ca-f-proc')?.value || '';
+  _caDe  = document.getElementById('ca-f-de')?.value || '';
+  _caAte = document.getElementById('ca-f-ate')?.value || '';
+  cambioAbertoRenderTabela();
+}
+
+function cambioAbertoLimparFiltros() {
+  _caFiltroForn = ''; _caFiltroProc = ''; _caDe = ''; _caAte = '';
+  ['ca-f-forn', 'ca-f-proc', 'ca-f-de', 'ca-f-ate'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+  cambioAbertoRenderTabela();
+}
+
+function cambioAbertoRenderTabela() {
+  const tbody = document.getElementById('ca-tbody');
+  const tfoot = document.getElementById('ca-tfoot');
+  const count = document.getElementById('ca-count');
+  if (!tbody) return;
+
+  _caLista = cambioAbertoFiltrada();
+  // Seleção só sobrevive para parcelas ainda em aberto (filtros não limpam a seleção).
+  const abertas = new Set(_caColetar().map(x => x.key));
+  _caSel.forEach(k => { if (!abertas.has(k)) _caSel.delete(k); });
+
+  _caGrupos = [];
+  _caLista.forEach((x, i) => {
+    let g = _caGrupos[_caGrupos.length - 1];
+    if (!g || g.fornecedor !== x.fornecedor) { g = { fornecedor: x.fornecedor, itens: [] }; _caGrupos.push(g); }
+    g.itens.push(i);
+  });
+
+  const taxa = _caTaxa;
+  const brl  = usd => taxa > 0 ? 'R$ ' + fmtN(usd * taxa, 2) : '—';
+  if (count) count.textContent = `${_caLista.length} parcela${_caLista.length !== 1 ? 's' : ''} em aberto · ${_caGrupos.length} fornecedor${_caGrupos.length !== 1 ? 'es' : ''}`;
+
+  if (!_caLista.length) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--cinza-med)">Nenhuma parcela em aberto${(_caFiltroForn || _caFiltroProc || _caDe || _caAte) ? ' com esses filtros' : ''}.</td></tr>`;
+  } else {
+    tbody.innerHTML = _caGrupos.map((g, gi) => {
+      const sub = g.itens.reduce((s, i) => s + _caLista[i].usd, 0);
+      const todasSel = g.itens.every(i => _caSel.has(_caLista[i].key));
+      const head = `<tr style="background:var(--cinza-light);font-weight:700">
+        <td><input type="checkbox" ${todasSel ? 'checked' : ''} onchange="cambioAbertoToggleGrupo(${gi}, this.checked)" title="Selecionar todas do fornecedor"></td>
+        <td colspan="4">${esc(g.fornecedor)} <span style="font-weight:400;color:var(--cinza-med);font-size:12px">(${g.itens.length} parcela${g.itens.length !== 1 ? 's' : ''})</span></td>
+        <td style="text-align:right;white-space:nowrap">USD ${fmtN(sub, 2)}</td>
+        <td style="text-align:right;white-space:nowrap;color:var(--turquesa-dark)">${brl(sub)}</td>
+      </tr>`;
+      const linhas = g.itens.map(i => {
+        const x = _caLista[i];
+        const venc = x.status === 'atrasado' || (x.data_prevista && x.data_prevista < mcHojeISO());
+        return `<tr style="cursor:pointer" onclick="cambioAbertoAbrirProcesso(${i})" title="Abrir ${esc(x.numero)}">
+          <td onclick="event.stopPropagation()"><input type="checkbox" ${_caSel.has(x.key) ? 'checked' : ''} onchange="cambioAbertoToggle(${i}, this.checked)"></td>
+          <td style="font-weight:600;color:var(--turquesa-dark)">${esc(x.numero || '—')}</td>
+          <td>${esc(x.descricao || '—')}</td>
+          <td style="white-space:nowrap;${venc ? 'color:#C62828;font-weight:600' : ''}">${x.data_prevista ? peFmtData(x.data_prevista) : '—'}</td>
+          <td style="font-size:12px">${esc(x.status)}</td>
+          <td style="text-align:right;white-space:nowrap">${fmtN(x.usd, 2)}</td>
+          <td style="text-align:right;white-space:nowrap;font-weight:600;color:var(--turquesa-dark)">${brl(x.usd)}</td>
+        </tr>`;
+      }).join('');
+      return head + linhas;
+    }).join('');
+  }
+
+  const totUsd = _caLista.reduce((s, x) => s + x.usd, 0);
+  const sel    = _caColetar().filter(x => _caSel.has(x.key));
+  const selUsd = sel.reduce((s, x) => s + x.usd, 0);
+  if (tfoot) tfoot.innerHTML = `
+    <tr style="background:var(--cinza-light);font-weight:700">
+      <td></td><td colspan="4" style="padding:7px 8px">TOTAL GERAL (${_caLista.length})</td>
+      <td style="text-align:right;padding:7px 8px;white-space:nowrap">USD ${fmtN(totUsd, 2)}</td>
+      <td style="text-align:right;padding:7px 8px;white-space:nowrap;color:var(--turquesa-dark)">${brl(totUsd)}</td>
+    </tr>
+    <tr style="font-weight:600">
+      <td></td><td colspan="4" style="padding:7px 8px">Selecionadas (${sel.length})</td>
+      <td style="text-align:right;padding:7px 8px;white-space:nowrap">USD ${fmtN(selUsd, 2)}</td>
+      <td style="text-align:right;padding:7px 8px;white-space:nowrap;color:var(--turquesa-dark)">${brl(selUsd)}</td>
+    </tr>`;
+  const btn = document.getElementById('ca-btn-fechar');
+  if (btn) btn.textContent = `🏦 Fechar câmbio selecionados (${sel.length})`;
+}
+
+function cambioAbertoToggle(i, on) {
+  const x = _caLista[i]; if (!x) return;
+  on ? _caSel.add(x.key) : _caSel.delete(x.key);
+  cambioAbertoRenderTabela();
+}
+function cambioAbertoToggleGrupo(gi, on) {
+  const g = _caGrupos[gi]; if (!g) return;
+  g.itens.forEach(i => on ? _caSel.add(_caLista[i].key) : _caSel.delete(_caLista[i].key));
+  cambioAbertoRenderTabela();
+}
+function cambioAbertoAbrirProcesso(i) {
+  const x = _caLista[i];
+  if (x) procEditar(x.proc_id);
+}
+
+// Resumo por fornecedor das selecionadas a uma taxa (usado no diálogo de confirmação).
+function _caResumoHTML(sel, taxa) {
+  const porForn = new Map();
+  sel.forEach(x => {
+    const r = porForn.get(x.fornecedor) || { n: 0, usd: 0 };
+    r.n++; r.usd += x.usd; porForn.set(x.fornecedor, r);
+  });
+  const totUsd = sel.reduce((s, x) => s + x.usd, 0);
+  const brl = usd => taxa > 0 ? 'R$ ' + fmtN(usd * taxa, 2) : '—';
+  return `<table class="items-tbl" style="font-size:12.5px;width:100%">
+    <thead><tr><th>Fornecedor</th><th style="text-align:center">Parcelas</th><th style="text-align:right">USD</th>
+      <th style="text-align:right">Taxa</th><th style="text-align:right">R$</th></tr></thead>
+    <tbody>${[...porForn.entries()].map(([f, r]) => `<tr>
+      <td>${esc(f)}</td><td style="text-align:center">${r.n}</td>
+      <td style="text-align:right">${fmtN(r.usd, 2)}</td><td style="text-align:right">${taxa > 0 ? fmtN(taxa, 4) : '—'}</td>
+      <td style="text-align:right;font-weight:600">${brl(r.usd)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr style="background:var(--cinza-light);font-weight:700">
+      <td>TOTAL</td><td style="text-align:center">${sel.length}</td>
+      <td style="text-align:right">USD ${fmtN(totUsd, 2)}</td><td></td>
+      <td style="text-align:right;color:var(--turquesa-dark)">${brl(totUsd)}</td></tr></tfoot>
+  </table>`;
+}
+
+function _caSelecionadas() { return _caColetar().filter(x => _caSel.has(x.key)); }
+
+function cambioAbertoAbrirFechamento() {
+  if (document.getElementById('ca-overlay')) return;
+  const sel = _caSelecionadas();
+  if (!sel.length) { toast('Selecione ao menos uma parcela.'); return; }
+  const semUsd = sel.filter(x => !(x.usd > 0));
+  if (semUsd.length) { toast(`${semUsd.length} parcela(s) selecionada(s) sem valor USD — corrija na seção 5 do processo.`); return; }
+
+  const overlay = document.createElement('div');
+  overlay.id = 'ca-overlay';
+  overlay.className = 'npm-overlay';
+  overlay.innerHTML = `
+    <div class="npm-box" style="width:720px;max-width:96vw" onclick="event.stopPropagation()">
+      <div class="npm-hd">🏦 Fechar câmbio — ${sel.length} parcela${sel.length !== 1 ? 's' : ''}</div>
+      <div class="npm-bd">
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <div class="npm-field" style="flex:1;min-width:160px"><label>Taxa REAL do fechamento (R$/USD)</label>
+            <input type="number" id="ca-f-taxa" step="0.0001" min="0" value="${_caTaxa > 0 ? _caTaxa.toFixed(4) : ''}" oninput="cambioAbertoAtualizarResumo()"></div>
+          <div class="npm-field" style="flex:1;min-width:160px"><label>Data do fechamento</label>
+            <input type="date" id="ca-f-data" value="${mcHojeISO()}"></div>
+        </div>
+        <div id="ca-resumo" style="margin-top:10px"></div>
+        <div style="background:#FFF8E1;border:1px solid #FFE082;border-radius:4px;padding:8px 10px;font-size:12px;color:#8D6E00;margin-top:10px">
+          ⚠ Ação financeira: dá <b>baixa nas contas a pagar</b> — cada parcela fica <b>paga</b> no processo (taxa, R$ e data acima)
+          e um memorando é gravado no histórico de câmbio (um por parcela, append-only). Não há desfazer automático.
+        </div>
+      </div>
+      <div class="npm-ft">
+        <button class="btn btn-s" onclick="cambioAbertoFecharModal()">Cancelar</button>
+        <button class="btn btn-p" id="ca-btn-confirmar" onclick="cambioAbertoExecutarFechamento()">Confirmar fechamento</button>
+      </div>
+    </div>`;
+  overlay.addEventListener('click', cambioAbertoFecharModal);
+  document.body.appendChild(overlay);
+  cambioAbertoAtualizarResumo();
+}
+
+function cambioAbertoFecharModal() { document.getElementById('ca-overlay')?.remove(); }
+
+function cambioAbertoAtualizarResumo() {
+  const box = document.getElementById('ca-resumo');
+  if (!box) return;
+  const taxa = parseFloat(document.getElementById('ca-f-taxa')?.value) || 0;
+  box.innerHTML = _caResumoHTML(_caSelecionadas(), taxa);
+}
+
+// Fechamento em lote, parcela a parcela, tolerante a falha parcial:
+//   1) GET /api/processos/:id (estado fresco do servidor — não usa cache defasado);
+//   2) aplica na parcela o contrato do mcAplicarNaParcela (cambio/valor_usd/valor_reais/
+//      usd_manual/data_realizada/status='pago'; data_prevista intacta);
+//   3) POST /api/processos com { id, pagamentos_fornecedor, atualizado_em } — merge de chaves
+//      de topo no servidor, as demais seções ficam preservadas; cache via _lsSetOrig (sem /api/dados);
+//   4) SÓ após a baixa confirmada: memorando (mcBuildMemorando→mcBuildRegistro→_apiSalvarCambio).
+// Já paga no servidor / erro → pula e segue; no fim, resumo do que fechou e do que não.
+let _caUltimoId = 0;
+// Atualiza SÓ a fatia pagamentos_fornecedor do processo no cache local, via _lsSetOrig
+// (não dispara o sync /api/dados — o servidor já foi gravado por /api/processos).
+function _caCacheFatia(procId, pags, atualizado_em) {
+  const todos = JSON.parse(localStorage.getItem('pilar_processos') || '[]');
+  const pi = todos.findIndex(t => String(t.id) === String(procId));
+  if (pi < 0) return;
+  todos[pi].pagamentos_fornecedor = pags;
+  if (atualizado_em) todos[pi].atualizado_em = atualizado_em;
+  _lsSetOrig('pilar_processos', JSON.stringify(todos));
+}
+async function cambioAbertoExecutarFechamento() {
+  const taxa = parseFloat(document.getElementById('ca-f-taxa')?.value) || 0;
+  const data = document.getElementById('ca-f-data')?.value || '';
+  if (!(taxa > 0)) { toast('Informe a taxa real do fechamento.'); return; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) { toast('Informe a data do fechamento.'); return; }
+  const sel = _caSelecionadas();
+  if (!sel.length) { toast('Nenhuma parcela selecionada.'); return; }
+  const btn = document.getElementById('ca-btn-confirmar');
+  if (btn) { btn.disabled = true; btn.textContent = 'Fechando…'; }
+
+  const fechadas = [], puladas = [];
+  for (const x of sel) {
+    const rotulo = `${x.numero || x.proc_id} · ${x.descricao || 'parcela'} (${x.fornecedor})`;
+    let baixou = false;
+    try {
+      const r = await fetch(`/api/processos/${encodeURIComponent(x.proc_id)}`);
+      if (!r.ok) throw new Error(`processo não encontrado no servidor (HTTP ${r.status})`);
+      const proc = await r.json();
+      const pags = Array.isArray(proc.pagamentos_fornecedor) ? proc.pagamentos_fornecedor : [];
+      const idx = x.parcela_id != null
+        ? pags.findIndex(p => p && p.id === x.parcela_id)
+        : ((pags[x.idx] && pags[x.idx].id == null && (pags[x.idx].descricao || '') === x.descricao) ? x.idx : -1);
+      if (idx < 0) throw new Error('parcela não localizada no servidor');
+      const p = pags[idx];
+      if (p.status === 'pago') {
+        _caCacheFatia(proc.id, pags, proc.atualizado_em);   // cache defasado → reflete o servidor (sai de Em Aberto)
+        puladas.push({ rotulo, motivo: 'já estava paga no servidor' });
+        continue;
+      }
+      const usd = _caUsdParcela(p, proc);
+      if (!(usd > 0)) throw new Error('parcela sem valor USD');
+
+      // ── 2) aplica (mesmo contrato do mcAplicarNaParcela) ──
+      if (p.id == null) p.id = _caUltimoId = Math.max(Date.now(), _caUltimoId + 1);  // chave estável p/ o memorando
+      p.cambio         = taxa;
+      p.valor_usd      = usd;
+      p.valor_reais    = usd * taxa;
+      p.usd_manual     = true;
+      p.data_realizada = data;
+      p.status         = 'pago';
+      const atualizado_em = new Date().toISOString();
+
+      // ── 3) persiste SÓ a fatia pagamentos_fornecedor (merge por id) ──
+      const rp = await fetch('/api/processos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify([{ id: proc.id, pagamentos_fornecedor: pags, atualizado_em }])
+      });
+      if (!rp.ok) throw new Error(`falha ao dar baixa na parcela (HTTP ${rp.status})`);
+      baixou = true;
+      _caCacheFatia(proc.id, pags, atualizado_em);
+
+      // ── 4) memorando (só após a baixa confirmada) ──
+      const m = mcBuildMemorando({
+        id: proc.id, numero: proc.numero || '',
+        dados_gerais: proc.dados_gerais || {}, operacional: proc.operacional || {},
+        pagamentos_fornecedor: [JSON.parse(JSON.stringify(p))]
+      });
+      const reg = mcBuildRegistro(m);
+      reg.id = _caUltimoId = Math.max(Date.now(), _caUltimoId + 1);   // ids únicos dentro do lote
+      let rc = null;
+      try { rc = await _apiSalvarCambio(reg); } catch {}
+      if (!rc || !rc.ok) {
+        // tira do cache o registro que não chegou ao servidor (não mostrar fechamento fantasma)
+        _lsSetOrig('pilar_cambios', JSON.stringify(_cambios().filter(c => c.id !== reg.id)));
+        throw new Error('parcela BAIXADA (paga), mas o memorando NÃO foi gravado — gere-o pelo 🏦 da parcela no processo');
+      }
+      fechadas.push({ rotulo, reg });
+    } catch (e) {
+      puladas.push({ rotulo, motivo: (e && e.message) || String(e), baixou });
+    }
+  }
+
+  cambioAbertoFecharModal();
+  cambioAbertoRenderTabela();
+  cambioAbertoMostrarResultado(fechadas, puladas, taxa);
+}
+
+function cambioAbertoMostrarResultado(fechadas, puladas, taxa) {
+  const overlay = document.createElement('div');
+  overlay.id = 'ca-overlay';
+  overlay.className = 'npm-overlay';
+  overlay.innerHTML = `
+    <div class="npm-box" style="width:720px;max-width:96vw" onclick="event.stopPropagation()">
+      <div class="npm-hd">Resultado do fechamento — ${fechadas.length} fechada${fechadas.length !== 1 ? 's' : ''}, ${puladas.length} pulada${puladas.length !== 1 ? 's' : ''}/erro</div>
+      <div class="npm-bd">
+        ${fechadas.length ? `<div style="font-weight:700;margin-bottom:6px;color:#2E7D32">✓ Fechadas (taxa ${fmtN(taxa, 4)})</div>
+        <table class="items-tbl" style="font-size:12.5px;width:100%;margin-bottom:12px"><tbody>
+          ${fechadas.map(f => `<tr><td>${esc(f.rotulo)}</td>
+            <td style="text-align:right;white-space:nowrap">USD ${fmtN(f.reg.total.usd, 2)}</td>
+            <td style="text-align:right;white-space:nowrap">R$ ${fmtN(f.reg.total.reais, 2)}</td>
+            <td style="white-space:nowrap"><button class="btn btn-s btn-sm" onclick="cambioReimprimir('${esc(String(f.reg.id))}')">🖨 PDF</button></td></tr>`).join('')}
+        </tbody></table>` : ''}
+        ${puladas.length ? `<div style="font-weight:700;margin-bottom:6px;color:#C62828">⚠ Puladas / com erro</div>
+        <table class="items-tbl" style="font-size:12.5px;width:100%"><tbody>
+          ${puladas.map(p => `<tr><td>${esc(p.rotulo)}</td><td style="color:#C62828">${esc(p.motivo)}</td></tr>`).join('')}
+        </tbody></table>` : ''}
+      </div>
+      <div class="npm-ft"><button class="btn btn-p" onclick="cambioAbertoFecharModal()">OK</button></div>
+    </div>`;
+  overlay.addEventListener('click', cambioAbertoFecharModal);
+  document.body.appendChild(overlay);
+}
+
+// Export Excel das parcelas em aberto FILTRADAS, com a simulação à taxa informada
+// (espelha cambioExportarExcel: AOA + estilo + autofilter + writeFile). Só leitura.
+function cambioAbertoExportarExcel() {
+  if (typeof XLSX === 'undefined') { toast('Planilha (SheetJS) não carregada.'); return; }
+  const lista = cambioAbertoFiltrada();
+  if (!lista.length) { toast('Nada para exportar.'); return; }
+  const taxa = _caTaxa;
+
+  const serialData = iso => {
+    if (!iso) return '';
+    const d = new Date(iso + 'T12:00');
+    return Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(1899, 11, 30)) / 86400000);
+  };
+
+  const aoa = [['Fornecedor', 'Processo', 'Parcela', 'Vencimento', 'Status', 'Valor USD', 'Taxa simulação', 'R$ simulado']];
+  lista.forEach(x => aoa.push([
+    x.fornecedor, x.numero, x.descricao, serialData(x.data_prevista), x.status,
+    x.usd, taxa || '', taxa > 0 ? x.usd * taxa : ''
+  ]));
+  const totUsd = lista.reduce((s, x) => s + x.usd, 0);
+  const totalRow = aoa.length;
+  aoa.push(['TOTAL', '', '', '', '', totUsd, taxa || '', taxa > 0 ? totUsd * taxa : '']);
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 26 }, { wch: 15 }, { wch: 18 }, { wch: 12 }, { wch: 10 }, { wch: 15 }, { wch: 13 }, { wch: 17 }];
+
+  const NCOLS = 8;
+  const thin  = { style: 'thin',   color: { rgb: 'BFBFBF' } };
+  const med   = { style: 'medium', color: { rgb: '1F3864' } };
+  const bThin = { top: thin, bottom: thin, left: thin, right: thin };
+  const bMed  = { top: med,  bottom: med,  left: med,  right: med };
+  const cell  = (r, c) => { const a = XLSX.utils.encode_cell({ r, c }); if (!ws[a]) ws[a] = { t: 's', v: '' }; return ws[a]; };
+  const Z_USD = 'US$ #,##0.00', Z_BRL = 'R$ #,##0.00', Z_TAXA = '#,##0.0000';
+  const rightCols = new Set([5, 6, 7]);
+
+  for (let c = 0; c < NCOLS; c++) cell(0, c).s = {
+    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: 'FFFFFF' } },
+    fill: { patternType: 'solid', fgColor: { rgb: '00B0C8' } },
+    alignment: { horizontal: rightCols.has(c) ? 'right' : 'left', vertical: 'center' }, border: bThin
+  };
+  lista.forEach((x, i) => {
+    const rr = i + 1;
+    for (let c = 0; c < NCOLS; c++) cell(rr, c).s = {
+      font: { name: 'Calibri', sz: 10, color: { rgb: '000000' } },
+      alignment: { horizontal: c === 3 ? 'center' : rightCols.has(c) ? 'right' : 'left', vertical: 'center' },
+      border: bThin
+    };
+    cell(rr, 3).z = 'dd/mm/yyyy';
+    cell(rr, 5).z = Z_USD; cell(rr, 6).z = Z_TAXA; cell(rr, 7).z = Z_BRL;
+  });
+  for (let c = 0; c < NCOLS; c++) cell(totalRow, c).s = {
+    font: { name: 'Calibri', sz: 10, bold: true, color: { rgb: '000000' } },
+    fill: { patternType: 'solid', fgColor: { rgb: 'BDD7EE' } },
+    alignment: { horizontal: rightCols.has(c) ? 'right' : 'left', vertical: 'center' }, border: bMed
+  };
+  cell(totalRow, 5).z = Z_USD; cell(totalRow, 6).z = Z_TAXA; cell(totalRow, 7).z = Z_BRL;
+
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: totalRow - 1, c: NCOLS - 1 } }) };
+
+  const hoje = new Date().toISOString().slice(0, 10);
+  const nome = `Cambio_EmAberto_${_caFiltroForn || _caFiltroProc || 'todos'}_${hoje}.xlsx`.replace(/[\\/:*?"<>|]/g, '_');
+  XLSX.utils.book_append_sheet(wb, ws, 'Câmbio em aberto');
   XLSX.writeFile(wb, nome);
   toast(`✓ Excel gerado: ${nome}`);
 }

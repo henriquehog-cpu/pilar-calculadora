@@ -81,7 +81,8 @@ Lido por `lerDados()` (garante as chaves-array). Chaves:
 são TEXTO LIVRE (blocos com quebras de linha). Fonte do match do memorando de câmbio.
 
 ### `cambios.json` — histórico de fechamentos de câmbio (array) [Fatia 2B] — APPEND-ONLY
-Cada registro (gravado por `mcBuildRegistro`, regenerável em PDF pela tela Câmbio):
+Cada registro (gravado por `mcBuildRegistro` — pelo 🏦 da seção 5 ou pelo fechamento em lote
+da aba Câmbio › Em Aberto, sempre UM por parcela — regenerável em PDF pela Rastreabilidade):
 ```
 { id, criado_em, processo_id, processo_num, parcela_id, fornecedor,
   data_emissao, data_fechamento,
@@ -473,10 +474,39 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
 - **Fluxo de Caixa** (`renderFluxoCaixa`) — consolidado de todos os processos: resumo por
   mês + linha do tempo (parcelas previstas/realizadas), filtro por processo, export `.xlsx`
   (`fcExportarExcel`). Só leitura.
-- **Câmbio** (`renderCambio`) **[Fatia 2C]** — rastreabilidade dos fechamentos gravados
-  (lê `pilar_cambios`); tabela filtrável (processo/fornecedor/período), rodapé TOTAL,
-  botão 🖨 por linha (regenera o PDF via `cambioReimprimir`→`mcDocHTML`) e export `.xlsx`
-  (`cambioExportarExcel`, espelha `fcExportarExcel`). Só leitura.
+- **Câmbio** (`renderCambio`, rota `#/cambio`) — tela com **2 abas** (`cambioMostrarAba`;
+  conteúdo em `#cb-aba`): **Em Aberto** (padrão) e **Rastreabilidade**.
+  - **Rastreabilidade** (`cambioRenderRastreabilidade`) **[Fatia 2C]** — fechamentos
+    gravados (lê `pilar_cambios`); tabela filtrável (processo/fornecedor/período), rodapé
+    TOTAL, botão 🖨 por linha (regenera o PDF via `cambioReimprimir`→`mcDocHTML`) e export
+    `.xlsx` (`cambioExportarExcel`, espelha `fcExportarExcel`). Só leitura.
+  - **Em Aberto** (`cambioRenderAberto`, estado `_ca*`) — contas a pagar ao fornecedor:
+    `_caColetar()` varre `pilar_processos` e pega toda parcela de `pagamentos_fornecedor`
+    com `status !== 'pago'` (inclui `atrasado`); fornecedor = `dados_gerais.fornecedor`.
+    USD = `valor_usd` gravado (o que a seção 5 mostra); só se zerado e não manual, deriva
+    `_fobTotalProc(proc) × percentual` (`_caUsdParcela`; `fcFobTotal` delega a
+    `_fobTotalProc`). Filtros combináveis fornecedor/processo/vencimento (`data_prevista`);
+    agrupado por fornecedor com subtotal USD/R$, TOTAL GERAL e total SELECIONADO.
+    Clique na linha → `procEditar`. **Simulação**: campo "Taxa de simulação" (pré-preenchido
+    pela PTAX via `fetchPTAX`; offline → segue manual) recalcula R$ por linha/subtotal/total
+    — nunca grava. Export `.xlsx` com a simulação (`cambioAbertoExportarExcel`).
+  - **Fechar câmbio em lote** (`cambioAbertoAbrirFechamento` → modal com taxa REAL + data e
+    resumo por fornecedor/total → `cambioAbertoExecutarFechamento`). **Um memorando por
+    parcela** (mantém o contrato: `parcela_id` único; Rastreabilidade lê `itens_cambio[0]`).
+    Parcela a parcela, tolerante a falha parcial:
+    1. `GET /api/processos/:id` (estado fresco; parcela casada por `id`, ou índice+descrição
+       se sem id — ganha `id` no fechamento);
+    2. já `pago` no servidor → pula (e atualiza o cache local);
+    3. aplica o contrato do `mcAplicarNaParcela` (`cambio`, `valor_usd`, `valor_reais=usd×taxa`,
+       `usd_manual=true`, `data_realizada`, `status='pago'`; `data_prevista` intacta);
+    4. `POST /api/processos` com **`[{ id, pagamentos_fornecedor, atualizado_em }]`** (merge
+       de chaves de topo → demais seções preservadas); cache via `_lsSetOrig` (`_caCacheFatia`,
+       não dispara `/api/dados`). Falhou → pula, **sem** memorando;
+    5. só após a baixa: `mcBuildMemorando`→`mcBuildRegistro`→`_apiSalvarCambio` (ids únicos no
+       lote). Se o memorando falhar, avisa "parcela baixada, memorando NÃO gravado" e remove
+       o registro do cache.
+    No fim, modal de resultado "X fechadas, Y puladas/erro" com motivo e 🖨 PDF por
+    memorando (`cambioReimprimir`). Sem storage/rota nova.
 - **Fornecedores** (`renderFornecedores`) **[Fatia 1]** — CRUD do cadastro (lista + busca,
   modal add/editar espelhando `npm*`, remover). Persiste em `/api/fornecedores`.
 - **Catálogo** (`renderCatalogo`), **Banco DI** (`renderBancoTabela`), **Configurações** (`renderConfig`).
