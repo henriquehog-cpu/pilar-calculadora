@@ -224,9 +224,15 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
   (`pilar_*`), sem disparar o hook de sync.
 
 ### Telas (`render*`)
+- **Linha/tipo de produto (`LINHA_FAMILIA`, `linhaProduto`, dez/2026):** mapa família (4 letras do
+  `codigo` do item) → nome legível (MICL=Microfibra Lisa, BLKT=Blackout, TOAL=Toalha…; STOR agrupa em
+  Cortina). `linhaDeItens(itens)` devolve as linhas DISTINTAS (ex.: "Microfibra Lisa, Blackout").
+  Aparece no header da **seção 3** do processo (`#np-linha-produto`, atualizado por `npAtualizarLinha`
+  em `npRecalcular`) e numa coluna **"Produto"** no pipeline do Dashboard (após Cliente) + no
+  Excel/PDF. Família desconhecida → vazio/"—".
 - **Dashboard** (`renderDashboard`) — visão geral, alertas, atalhos. O card "Processos Ativos —
   Pipeline" tem botões **Excel** e **PDF** (dez/2026): `dashPipelineExport()` monta os dados em texto
-  dos processos ATIVOS (Processo, Cliente, Embarque, Chegada Porto, Chegada Cliente — datas BR),
+  dos processos ATIVOS (Processo, Cliente, Produto, Embarque, Chegada Porto, Chegada Cliente — datas BR),
   **ordenados por Chegada ao Cliente crescente** (FUP; sem data por último — só no relatório, a tela
   mantém a ordem). `dashExportExcel`
   usa xlsx-js-style (cabeçalho turquesa, FOB numérico, autofiltro) e `dashExportPDF` usa **html2pdf**

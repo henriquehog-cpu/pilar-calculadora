@@ -589,7 +589,7 @@ function renderDashboard() {
   const evHTML   = eventos.slice(0, 14).map(dashEventoHTML).join('') ||
     '<div style="padding:24px;text-align:center;color:var(--cinza-med);font-size:13px">Nenhum evento nos próximos 30 dias.</div>';
   const pipeHTML = ativos.map(dashPipelineRow).join('') ||
-    '<tr><td colspan="5" style="text-align:center;padding:28px;color:var(--cinza-med)">Nenhum processo ativo.</td></tr>';
+    '<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--cinza-med)">Nenhum processo ativo.</td></tr>';
 
   document.getElementById('vc').innerHTML = `
     <div class="sum-grid" style="margin-bottom:24px">
@@ -647,7 +647,7 @@ function renderDashboard() {
       <div id="dash-pipe-wrap" style="overflow-x:auto">
         <table class="tbl">
           <thead><tr>
-            <th>Processo</th><th>Cliente</th>
+            <th>Processo</th><th>Cliente</th><th>Produto</th>
             <th>
               <div style="display:flex;align-items:center;gap:2px;font-size:10px;font-weight:600;letter-spacing:.3px">
                 <span style="width:24px;text-align:center">Ped.</span>
@@ -824,6 +824,7 @@ function dashPipelineRow(proc) {
   return `<tr onclick="procEditar(${proc.id})" style="cursor:pointer" onmouseover="this.style.background='#F0FAFB'" onmouseout="this.style.background=''">
     <td style="font-weight:700">${proc.numero||'—'}</td>
     <td>${g.cliente||'—'}${alertaDocs}</td>
+    <td style="font-size:12px;color:var(--cinza-med)">${esc(linhaProduto(proc))||'—'}</td>
     <td>
       <div style="display:flex;align-items:center;gap:2px">
         ${dot('pipe-done','✓','Pedido', g.data_pedido || (proc.criado_em ? proc.criado_em.slice(0,10) : ''))}
@@ -856,11 +857,11 @@ function dashPipelineExport() {
     return ka < kb ? -1 : ka > kb ? 1 : 0;
   });
   const brDate = s => s ? new Date(s + 'T12:00').toLocaleDateString('pt-BR') : '—';
-  const header = ['Processo', 'Cliente', 'Embarque', 'Chegada Porto', 'Chegada Cliente'];
+  const header = ['Processo', 'Cliente', 'Produto', 'Embarque', 'Chegada Porto', 'Chegada Cliente'];
   const rows = ativos.map(p => {
     const g = p.dados_gerais || {};
     return {
-      numero: p.numero || '—', cliente: g.cliente || '—',
+      numero: p.numero || '—', cliente: g.cliente || '—', produto: linhaProduto(p) || '—',
       embarque: brDate(g.prev_embarque), porto: brDate(g.prev_chegada_porto),
       cliente_data: brDate(g.prev_chegada_cliente)
     };
@@ -874,10 +875,10 @@ function dashExportExcel() {
   const { header, rows } = dashPipelineExport();
   if (!rows.length) { toast('Nenhum processo ativo para exportar.'); return; }
   const aoa = [header];
-  rows.forEach(r => aoa.push([r.numero, r.cliente, r.embarque, r.porto, r.cliente_data]));
+  rows.forEach(r => aoa.push([r.numero, r.cliente, r.produto, r.embarque, r.porto, r.cliente_data]));
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{ wch: 15 }, { wch: 26 }, { wch: 13 }, { wch: 14 }, { wch: 15 }];
+  ws['!cols'] = [{ wch: 15 }, { wch: 26 }, { wch: 22 }, { wch: 13 }, { wch: 14 }, { wch: 15 }];
   const NCOLS = header.length;
   const thin = { style: 'thin', color: { rgb: 'BFBFBF' } };
   const bThin = { top: thin, bottom: thin, left: thin, right: thin };
@@ -912,7 +913,7 @@ function dashExportPDF() {
   const esc = s => String(s).replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
   const th = header.map(h => `<th style="text-align:left">${esc(h)}</th>`).join('');
   const trs = rows.map(r => `<tr>
-      <td style="font-weight:700">${esc(r.numero)}</td><td>${esc(r.cliente)}</td>
+      <td style="font-weight:700">${esc(r.numero)}</td><td>${esc(r.cliente)}</td><td>${esc(r.produto)}</td>
       <td>${esc(r.embarque)}</td><td>${esc(r.porto)}</td><td>${esc(r.cliente_data)}</td>
     </tr>`).join('');
   const html = `
@@ -1660,7 +1661,7 @@ function renderNovoProcesso(proc, seed) {
 
     <div class="card" style="margin-bottom:0">
       <div class="card-hd tq" style="display:flex;justify-content:space-between;align-items:center">
-          <span>3 — Itens do Pedido</span>
+          <span>3 — Itens do Pedido <span id="np-linha-produto" style="font-size:12px;font-weight:600;opacity:.9;margin-left:8px"></span></span>
           <div style="display:flex;gap:8px;align-items:center">
             <button id="btn-exportar-omie" onclick="npExportarOmie()" disabled
               style="background:rgba(255,255,255,.1);color:rgba(255,255,255,.5);border:1px solid rgba(255,255,255,.25);border-radius:4px;padding:4px 12px;cursor:not-allowed;font-size:12px;font-weight:600;opacity:.55">Exportar p/ Omie (nenhum novo)</button>
@@ -1800,6 +1801,26 @@ const NPM_FAMILIAS = [
   'BLKT','MICL','MICE','VOIL','COBT','CBLT','COLC','RODP','ESCO',
   'SHER','FLFL','TAPT','ALMO','TOAL','TAPE','STOR','CORT'
 ];
+
+// Linha/tipo de produto por família (4 primeiras letras do código). Usado no header da seção 3 do
+// processo e na coluna "Produto" do pipeline. STOR agrupa em Cortina (mesma linha da CORT).
+const LINHA_FAMILIA = {
+  BLKT:'Blackout', MICL:'Microfibra Lisa', MICE:'Microfibra Estampada', VOIL:'Voil',
+  COBT:'Cobre leito', CBLT:'Cobre leito', COLC:'Colcha', RODP:'Rodapé',
+  ESCO:'Escora', SHER:'Sherpa', FLFL:'Flannel Fleece', TAPT:'Tapete', TAPE:'Tapete',
+  ALMO:'Almofada', TOAL:'Toalha', CORT:'Cortina', STOR:'Cortina'
+};
+function linhaDeCodigo(cod) { return LINHA_FAMILIA[String(cod || '').toUpperCase().slice(0, 4)] || ''; }
+// Linhas DISTINTAS dos itens (ordem da 1ª ocorrência), ex.: "Microfibra Lisa, Blackout".
+function linhaDeItens(itens) {
+  const out = [];
+  (itens || []).forEach(it => {
+    const l = linhaDeCodigo(it.codigo) || linhaDeCodigo(it.familia);
+    if (l && !out.includes(l)) out.push(l);
+  });
+  return out.join(', ');
+}
+function linhaProduto(proc) { return linhaDeItens(proc && proc.itens); }
 
 function npmFamiliasDosCatalogo() {
   const prods = JSON.parse(localStorage.getItem('pilar_catalogo_omie') || '[]');
@@ -2969,7 +2990,16 @@ function s4Change(i, campo, valor) {
   npRecalcular();
 }
 
+// Atualiza o rótulo da linha/tipo de produto no header da seção 3 (lê os itens em edição).
+function npAtualizarLinha() {
+  const el = document.getElementById('np-linha-produto');
+  if (!el) return;
+  const l = linhaDeItens(_itens);
+  el.textContent = l ? '· ' + l : '';
+}
+
 function npRecalcular() {
+  npAtualizarLinha();
   const s4t = document.getElementById('s4-tabela');
   const s4r = document.getElementById('s4-resumo');
   if (!s4t) return;
