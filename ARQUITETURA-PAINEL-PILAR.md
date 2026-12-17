@@ -224,12 +224,18 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
   (`pilar_*`), sem disparar o hook de sync.
 
 ### Telas (`render*`)
-- **Linha/tipo de produto (`LINHA_FAMILIA`, `linhaProduto`, dez/2026):** mapa família (4 letras do
-  `codigo` do item) → nome legível (MICL=Microfibra Lisa, BLKT=Blackout, TOAL=Toalha…; STOR agrupa em
-  Cortina). `linhaDeItens(itens)` devolve as linhas DISTINTAS (ex.: "Microfibra Lisa, Blackout").
-  Aparece no header da **seção 3** do processo (`#np-linha-produto`, atualizado por `npAtualizarLinha`
-  em `npRecalcular`) e numa coluna **"Produto"** no pipeline do Dashboard (após Cliente) + no
-  Excel/PDF. Família desconhecida → vazio/"—".
+- **Linha/tipo de produto (`linhaProduto`, dez/2026):** detecção em 3 níveis, por item.
+  **(1) Override manual** — `dados_gerais.produto_manual` (campo `#np-produto-manual` no header da
+  seção 3; vazio = auto). Quando preenchido, vence tudo. **(2) Descrição** — `linhaDeDescricao(desc)`
+  normaliza (maiúsc/sem acento) e casa por palavra-chave via `LINHA_DESC` (específico→genérico:
+  "Microfibra Estampada"/"Microfibra Lisa"/"Microfibra", "Flanel Estampado", "Flannel Fleece",
+  Blackout, Cobre leito, Sherpa, Voil, Colcha, Rodapé, Escora, Tapete, Almofada, Toalha, Cortina).
+  É a fonte **preferencial** (mais confiável que a sigla). **(3) Sigla** — `LINHA_FAMILIA` (4 letras
+  do `codigo`/`familia` do item) como fallback. `linhaDeItens(itens)` devolve as linhas DISTINTAS
+  (ex.: "Microfibra Lisa, Blackout"). Aparece no header da **seção 3** (`#np-linha-produto`,
+  atualizado por `npAtualizarLinha` em `npRecalcular`; some quando há override manual) e numa coluna
+  **"Produto"** no pipeline do Dashboard (após Cliente) + no Excel/PDF. Nada detectado → vazio/"—".
+  `produto_manual` é persistido em `dados_gerais` por `npBuildProcessoAtual` e `npSalvar`.
 - **Dashboard** (`renderDashboard`) — visão geral, alertas, atalhos. O card "Processos Ativos —
   Pipeline" tem botões **Excel** e **PDF** (dez/2026): `dashPipelineExport()` monta os dados em texto
   dos processos ATIVOS (Processo, Cliente, Produto, Embarque, Chegada Porto, Chegada Cliente — datas BR),
