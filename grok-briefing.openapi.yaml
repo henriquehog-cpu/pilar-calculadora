@@ -1,0 +1,69 @@
+openapi: 3.1.0
+info:
+  title: PILAR Painel — Briefing (Grok)
+  description: >
+    Endpoint read-only do painel da PILAR Imports para agentes externos (Grok Bot).
+    Retorna apenas o OPERACIONAL dos processos de importação ativos — sem custos,
+    FOB, margens, impostos ou câmbios. Autenticação por Bearer token.
+  version: "1.0.0"
+servers:
+  - url: https://painel.pilarimports.com.br
+    description: Produção
+paths:
+  /api/grok/briefing:
+    get:
+      operationId: getBriefingProcessosAtivos
+      summary: Lista os processos de importação ativos (operacional)
+      description: >
+        Devolve os processos com status "ativo": número, cliente, fornecedor,
+        país de origem, lista de produtos (descrições) e as datas previstas de
+        embarque, chegada ao porto e chegada ao cliente. Use para cruzar com
+        pesquisa externa (reputação de fornecedor, mercado, logística).
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Briefing operacional dos processos ativos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  geradoEm:
+                    type: string
+                    description: Carimbo ISO com fuso de São Paulo
+                  processosAtivos:
+                    type: integer
+                    description: Quantidade de processos ativos
+                  processos:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        processo:   { type: string, description: "Número do processo (ex.: PIL-009-2026)" }
+                        status:     { type: string }
+                        cliente:    { type: [string, "null"] }
+                        fornecedor: { type: [string, "null"] }
+                        pais:       { type: [string, "null"] }
+                        produtos:
+                          type: array
+                          items: { type: string }
+                          description: Descrições distintas dos itens (truncadas em 80 caracteres)
+                        datas:
+                          type: object
+                          properties:
+                            embarque:        { type: [string, "null"] }
+                            chegada_porto:   { type: [string, "null"] }
+                            chegada_cliente: { type: [string, "null"] }
+        "401":
+          description: Token inválido ou ausente
+        "503":
+          description: Endpoint desabilitado (GROK_API_TOKEN não configurado no servidor)
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: >
+        Envie o token no header Authorization. Ex.: "Authorization: Bearer <GROK_API_TOKEN>".
+        Como alternativa, o endpoint também aceita o header "X-Grok-Token: <GROK_API_TOKEN>".
