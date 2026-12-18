@@ -61,7 +61,7 @@ function lerJson(file, fallback) {
 function cors(res) {
   res.setHeader('Access-Control-Allow-Origin',  '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Grok-Token, Mcp-Session-Id');
 }
 
 // dados.json — lê garantindo as chaves pilar_processos, pilar_demandas e pilar_simulacoes; cria o arquivo se não existir
@@ -552,6 +552,48 @@ function chamarAnthropic(systemPrompt, mensagens) {
     areq.write(payload);
     areq.end();
   });
+}
+
+// ── Helpers Grok (compartilhados entre o REST /api/grok/briefing e o MCP) ─────
+// Auth: 'disabled' (sem GROK_API_TOKEN no ambiente), 'ok' ou 'bad'. Aceita o token
+// por "Authorization: Bearer <token>" ou pelo header "X-Grok-Token".
+function grokAuthStatus(req) {
+  const GROK_TOKEN = process.env.GROK_API_TOKEN;
+  if (!GROK_TOKEN) return 'disabled';
+  const auth   = req.headers['authorization'] || '';
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : (req.headers['x-grok-token'] || '');
+  return bearer === GROK_TOKEN ? 'ok' : 'bad';
+}
+// Briefing operacional dos processos ATIVOS — SEM custos/FOB/margens/impostos/câmbios.
+function montarBriefingGrok() {
+  const relogioSP = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+  }).format(new Date());
+  const geradoEm = relogioSP.replace(' ', 'T') + '-03:00';
+  const ativos = lerDados().pilar_processos.filter(p => p.status === 'ativo');
+  const processos = ativos.map(proc => {
+    const g = proc.dados_gerais || {};
+    const produtos = [];
+    (proc.itens || []).forEach(it => {
+      const d = String(it.descricao || '').trim().slice(0, 80);
+      if (d && !produtos.includes(d)) produtos.push(d);
+    });
+    return {
+      processo:   proc.numero,
+      status:     proc.status,
+      cliente:    g.cliente     || null,
+      fornecedor: g.fornecedor  || null,
+      pais:       g.pais         || null,
+      produtos,
+      datas: {
+        embarque:        g.prev_embarque        || null,
+        chegada_porto:   g.prev_chegada_porto   || null,
+        chegada_cliente: g.prev_chegada_cliente || null,
+      },
+    };
+  });
+  return { geradoEm, processosAtivos: ativos.length, processos };
 }
 
 const server = http.createServer((req, res) => {
@@ -1146,47 +1188,81 @@ const server = http.createServer((req, res) => {
   //  - Aceita o token via "Authorization: Bearer <token>" (padrão de plugins) ou
   //    header "X-Grok-Token". Só GET: o agente não escreve nada aqui.
   if (req.method === 'GET' && url === '/api/grok/briefing') {
-    const GROK_TOKEN = process.env.GROK_API_TOKEN;
-    if (!GROK_TOKEN) {
-      return json(res, 503, { erro: 'Endpoint Grok desabilitado — defina a variável de ambiente GROK_API_TOKEN no servidor.' });
-    }
-    const auth   = req.headers['authorization'] || '';
-    const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : (req.headers['x-grok-token'] || '');
-    if (bearer !== GROK_TOKEN) {
-      return json(res, 401, { erro: 'Token inválido ou ausente.' });
-    }
+    const st = grokAuthStatus(req);
+    if (st === 'disabled') return json(res, 503, { erro: 'Endpoint Grok desabilitado — defina a variável de ambiente GROK_API_TOKEN no servidor.' });
+    if (st === 'bad')      return json(res, 401, { erro: 'Token inválido ou ausente.' });
+    json(res, 200, montarBriefingGrok());
+    return;
+  }
 
-    const relogioSP = new Intl.DateTimeFormat('sv-SE', {
-      timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-    }).format(new Date());
-    const geradoEm = relogioSP.replace(' ', 'T') + '-03:00';
+  // ── /api/grok/mcp — servidor MCP (Streamable HTTP, JSON-RPC 2.0) ───────────────
+  // Conector "HTTPS remoto" do Grok Bot. Mesma proteção do briefing (GROK_API_TOKEN
+  // via Authorization: Bearer ou X-Grok-Token, passado nos "Cabeçalhos HTTP" do Grok).
+  // Expõe UMA tool read-only: listar_processos_ativos (= montarBriefingGrok, sem custo).
+  // Stateless: sem sessão; responde cada POST JSON-RPC com application/json.
+  if (url === '/api/grok/mcp') {
+    const st = grokAuthStatus(req);
+    if (st === 'disabled') return json(res, 503, { erro: 'MCP Grok desabilitado — defina GROK_API_TOKEN no servidor.' });
+    if (st === 'bad')      return json(res, 401, { erro: 'Token inválido ou ausente.' });
 
-    const ativos = lerDados().pilar_processos.filter(p => p.status === 'ativo');
-    const processos = ativos.map(proc => {
-      const g = proc.dados_gerais || {};
-      // produtos = descrições DISTINTAS dos itens (truncadas) — sem qtd, FOB ou custo
-      const produtos = [];
-      (proc.itens || []).forEach(it => {
-        const d = String(it.descricao || '').trim().slice(0, 80);
-        if (d && !produtos.includes(d)) produtos.push(d);
-      });
-      return {
-        processo:  proc.numero,
-        status:    proc.status,
-        cliente:   g.cliente     || null,
-        fornecedor: g.fornecedor || null,
-        pais:      g.pais        || null,
-        produtos,
-        datas: {
-          embarque:        g.prev_embarque        || null,
-          chegada_porto:   g.prev_chegada_porto   || null,
-          chegada_cliente: g.prev_chegada_cliente || null,
-        },
+    if (req.method === 'GET') {
+      // Sem stream iniciado pelo servidor (SSE); este MCP só responde a POST.
+      cors(res);
+      res.writeHead(405, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Use POST (JSON-RPC); SSE não suportado.' } }));
+      return;
+    }
+    if (req.method !== 'POST') { cors(res); res.writeHead(405); res.end(); return; }
+
+    readBody(req).then(msg => {
+      const TOOL = {
+        name: 'listar_processos_ativos',
+        description: 'Lista os processos de importação ATIVOS da PILAR Imports (operacional: número, cliente, fornecedor, país, produtos e datas de embarque / chegada ao porto / chegada ao cliente). NÃO inclui custos, FOB, margens nem impostos.',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       };
-    });
+      const handleOne = (m) => {
+        const id     = (m && m.id !== undefined) ? m.id : null;
+        const method = m && m.method;
+        if (method === 'initialize') {
+          const pv = (m.params && m.params.protocolVersion) || '2025-06-18';
+          return { jsonrpc: '2.0', id, result: {
+            protocolVersion: pv,
+            capabilities: { tools: {} },
+            serverInfo: { name: 'pilar-painel', version: '1.0.0' },
+          } };
+        }
+        if (method === 'tools/list') {
+          return { jsonrpc: '2.0', id, result: { tools: [TOOL] } };
+        }
+        if (method === 'tools/call') {
+          const nome = m.params && m.params.name;
+          if (nome === 'listar_processos_ativos') {
+            return { jsonrpc: '2.0', id, result: {
+              content: [{ type: 'text', text: JSON.stringify(montarBriefingGrok(), null, 2) }],
+              isError: false,
+            } };
+          }
+          return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Ferramenta desconhecida: ' + nome } };
+        }
+        if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
+        // Notificações (sem id), ex.: notifications/initialized → sem resposta.
+        if (id === null) return null;
+        return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Método não suportado: ' + method } };
+      };
 
-    json(res, 200, { geradoEm, processosAtivos: ativos.length, processos });
+      cors(res);
+      if (Array.isArray(msg)) {
+        const out = msg.map(handleOne).filter(x => x !== null);
+        if (!out.length) { res.writeHead(202); res.end(); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(out));
+        return;
+      }
+      const r = handleOne(msg);
+      if (r === null) { res.writeHead(202); res.end(); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(r));
+    }).catch(() => json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
     return;
   }
 

@@ -188,7 +188,8 @@ Mesma forma do Omie + `origem:'generico'`. Base de alíquotas por produto/NCM.
 | `POST /api/proposta` | Gera proposta `.docx` (via `gerar_proposta.py`): corpo com itens agrupados + anexo (larguras fixas) com todos os itens. Body inclui `itens` (com `codigo`), `grupos`, `modalidade_frete`, `pagamento` (à vista / a prazo). |
 | `GET /api/resumo-diario` | **Read-only**. Monta o briefing diário consumido pela **Astrid** (Telegram): processos ativos, parcelas/recebimentos próximos etc. |
 | `GET /api/impostos-posvenda` | **Read-only**. Impostos pós-venda por processo via a régua única (`calc-processo.js`). |
-| `GET /api/grok/briefing` | **Read-only, p/ agente externo (Grok Bot). Token OBRIGATÓRIO** (variável de ambiente `GROK_API_TOKEN`, injetada no PM2 como `ANTHROPIC_API_KEY`; sem a var → **503**, nunca abre por omissão). Aceita `Authorization: Bearer <token>` **ou** header `X-Grok-Token`. Retorna só o **operacional** dos processos `status==='ativo'`: `processo`, `cliente`, `fornecedor`, `pais`, `produtos` (descrições DISTINTAS dos itens, truncadas em 80 ch) e `datas` (embarque/porto/cliente). **NÃO expõe** custos, FOB, quantidade, margens, impostos nem câmbios. Só GET — o agente não escreve. |
+| `GET /api/grok/briefing` | **Read-only, p/ agente externo (Grok Bot). Token OBRIGATÓRIO** (variável de ambiente `GROK_API_TOKEN`, injetada no PM2 como `ANTHROPIC_API_KEY`; sem a var → **503**, nunca abre por omissão). Aceita `Authorization: Bearer <token>` **ou** header `X-Grok-Token`. Retorna só o **operacional** dos processos `status==='ativo'`: `processo`, `cliente`, `fornecedor`, `pais`, `produtos` (descrições DISTINTAS dos itens, truncadas em 80 ch) e `datas` (embarque/porto/cliente). **NÃO expõe** custos, FOB, quantidade, margens, impostos nem câmbios. Só GET — o agente não escreve. Fonte: `montarBriefingGrok()`. |
+| `POST /api/grok/mcp` | **Servidor MCP (Streamable HTTP, JSON-RPC 2.0)** — é o que o Grok Bot registra como conector "HTTPS remoto". Mesma proteção do briefing (`GROK_API_TOKEN` via `Authorization: Bearer` ou `X-Grok-Token`, passado nos "Cabeçalhos HTTP" do Grok). **Stateless** (sem sessão). Métodos: `initialize`, `tools/list`, `tools/call`, `ping`; notificações (sem id) → **202** sem corpo. Uma tool: **`listar_processos_ativos`** (= `montarBriefingGrok`, mesma blindagem sem custo/FOB/margem). GET → 405 (sem SSE). |
 | `POST /api/ia/chat` | Chat com IA. Valida `fluxo` (`qualificacao`/`proposta`/`extracao`) + `mensagens`; teto de base64 (imagens); rate-limit 20/min; `systemPrompt` de `prompts/<fluxo>.md`; chama `chamarAnthropic`. |
 
 ### Auto-sync do `dados.json` (frontend → backend)
@@ -1040,10 +1041,14 @@ Consome, **read-only**, endpoints do proxy:
 ### Grok Bot (agente externo — fase 1: só leitura)
 Integração com agentes da xAI (Grok Bot) pelo mesmo padrão da Astrid: o agente é um
 **cliente da API do painel**, não se "liga dentro" da Astrid — ambos tocam o mesmo datastore.
-- **Fase 1 (implementada, dez/2026):** endpoint `GET /api/grok/briefing`, **só-leitura**, token
-  OBRIGATÓRIO na variável de ambiente `GROK_API_TOKEN` (injetada no PM2). Expõe só o operacional dos processos ativos (sem custo/
-  FOB/margem/imposto/câmbio) p/ o agente enriquecer com pesquisa externa (fornecedor, mercado, X).
-  Registrado no Grok Bot como plugin/ação HTTP com `Authorization: Bearer <GROK_API_TOKEN>`.
+- **Fase 1 (implementada, dez/2026):** dois endpoints só-leitura, ambos com token OBRIGATÓRIO em
+  `GROK_API_TOKEN` (variável de ambiente no PM2; vive no `ecosystem.config.js` junto do `ANTHROPIC_API_KEY`):
+  - `GET /api/grok/briefing` — REST simples (debug/curl).
+  - `POST /api/grok/mcp` — **servidor MCP** (JSON-RPC), que é o que o **Grok Bot** registra: menu do bot →
+    Conectores → "Adicionar um conector personalizado" → Tipo **HTTPS remoto**, URL
+    `https://painel.pilarimports.com.br/api/grok/mcp`, Cabeçalho HTTP `Authorization: Bearer <GROK_API_TOKEN>`.
+  - Ambos expõem só o operacional dos processos ativos (sem custo/FOB/margem/imposto/câmbio), via
+    `montarBriefingGrok()`. `grok-briefing.openapi.yaml` documenta o REST (não é o que o Grok consome).
 - **Decisão de projeto:** escrita de agente externo fica para uma fase 2 **com validação forte**,
   por causa dos incidentes de escrita defeituosa já registrados (PIL-007/008/010/021). O token do
   Grok é de leitura e escopo mínimo — lembrar que bots da mesma conta Grok dividem o ambiente.
