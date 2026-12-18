@@ -1140,14 +1140,15 @@ const server = http.createServer((req, res) => {
   // mercado, logística), nunca para ler a estrutura de custo da PILAR.
   //
   // Segurança (proposital e mais rígida que os endpoints da Astrid):
-  //  - Token OBRIGATÓRIO em GROK_API_TOKEN (.env). Sem a variável, o endpoint fica
+  //  - Token OBRIGATÓRIO na variável de ambiente GROK_API_TOKEN (injetada no PM2 como
+  //    ANTHROPIC_API_KEY / PAINEL_INTERNAL_TOKEN já são). Sem a variável, o endpoint fica
   //    DESABILITADO (503) — nunca abre por omissão.
   //  - Aceita o token via "Authorization: Bearer <token>" (padrão de plugins) ou
   //    header "X-Grok-Token". Só GET: o agente não escreve nada aqui.
   if (req.method === 'GET' && url === '/api/grok/briefing') {
     const GROK_TOKEN = process.env.GROK_API_TOKEN;
     if (!GROK_TOKEN) {
-      return json(res, 503, { erro: 'Endpoint Grok desabilitado — defina GROK_API_TOKEN no .env do servidor.' });
+      return json(res, 503, { erro: 'Endpoint Grok desabilitado — defina a variável de ambiente GROK_API_TOKEN no servidor.' });
     }
     const auth   = req.headers['authorization'] || '';
     const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : (req.headers['x-grok-token'] || '');
