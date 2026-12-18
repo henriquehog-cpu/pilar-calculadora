@@ -188,6 +188,7 @@ Mesma forma do Omie + `origem:'generico'`. Base de alíquotas por produto/NCM.
 | `POST /api/proposta` | Gera proposta `.docx` (via `gerar_proposta.py`): corpo com itens agrupados + anexo (larguras fixas) com todos os itens. Body inclui `itens` (com `codigo`), `grupos`, `modalidade_frete`, `pagamento` (à vista / a prazo). |
 | `GET /api/resumo-diario` | **Read-only**. Monta o briefing diário consumido pela **Astrid** (Telegram): processos ativos, parcelas/recebimentos próximos etc. |
 | `GET /api/impostos-posvenda` | **Read-only**. Impostos pós-venda por processo via a régua única (`calc-processo.js`). |
+| `GET /api/grok/briefing` | **Read-only, p/ agente externo (Grok Bot). Token OBRIGATÓRIO** (`GROK_API_TOKEN` no `.env`; sem a var → **503**, nunca abre por omissão). Aceita `Authorization: Bearer <token>` **ou** header `X-Grok-Token`. Retorna só o **operacional** dos processos `status==='ativo'`: `processo`, `cliente`, `fornecedor`, `pais`, `produtos` (descrições DISTINTAS dos itens, truncadas em 80 ch) e `datas` (embarque/porto/cliente). **NÃO expõe** custos, FOB, quantidade, margens, impostos nem câmbios. Só GET — o agente não escreve. |
 | `POST /api/ia/chat` | Chat com IA. Valida `fluxo` (`qualificacao`/`proposta`/`extracao`) + `mensagens`; teto de base64 (imagens); rate-limit 20/min; `systemPrompt` de `prompts/<fluxo>.md`; chama `chamarAnthropic`. |
 
 ### Auto-sync do `dados.json` (frontend → backend)
@@ -1035,6 +1036,17 @@ Consome, **read-only**, endpoints do proxy:
   **processo COMPLETO** com `dados_gerais` alterado (até out/2026 mandava só 4 chaves e,
   com o replace antigo, zerava o processo). Aceita `--dry-run` (não grava; mostra
   chaves/itens que enviaria).
+
+### Grok Bot (agente externo — fase 1: só leitura)
+Integração com agentes da xAI (Grok Bot) pelo mesmo padrão da Astrid: o agente é um
+**cliente da API do painel**, não se "liga dentro" da Astrid — ambos tocam o mesmo datastore.
+- **Fase 1 (implementada, dez/2026):** endpoint `GET /api/grok/briefing`, **só-leitura**, token
+  OBRIGATÓRIO em `GROK_API_TOKEN` (`.env`). Expõe só o operacional dos processos ativos (sem custo/
+  FOB/margem/imposto/câmbio) p/ o agente enriquecer com pesquisa externa (fornecedor, mercado, X).
+  Registrado no Grok Bot como plugin/ação HTTP com `Authorization: Bearer <GROK_API_TOKEN>`.
+- **Decisão de projeto:** escrita de agente externo fica para uma fase 2 **com validação forte**,
+  por causa dos incidentes de escrita defeituosa já registrados (PIL-007/008/010/021). O token do
+  Grok é de leitura e escopo mínimo — lembrar que bots da mesma conta Grok dividem o ambiente.
 
 ### IA da Nova Demanda / documentos
 `POST /api/ia/chat` com `fluxo ∈ {qualificacao, proposta, extracao}`; system prompts em

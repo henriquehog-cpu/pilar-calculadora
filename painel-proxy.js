@@ -1133,6 +1133,62 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // ── GET /api/grok/briefing ───────────────────────────────────────────────────
+  // Read-only, DEDICADO a agentes externos (ex.: Grok Bot). Expõe só o OPERACIONAL
+  // dos processos ativos — SEM custos, FOB, margens, impostos, câmbios ou valores
+  // financeiros. Serve para o agente enriquecer com pesquisa externa (fornecedor,
+  // mercado, logística), nunca para ler a estrutura de custo da PILAR.
+  //
+  // Segurança (proposital e mais rígida que os endpoints da Astrid):
+  //  - Token OBRIGATÓRIO em GROK_API_TOKEN (.env). Sem a variável, o endpoint fica
+  //    DESABILITADO (503) — nunca abre por omissão.
+  //  - Aceita o token via "Authorization: Bearer <token>" (padrão de plugins) ou
+  //    header "X-Grok-Token". Só GET: o agente não escreve nada aqui.
+  if (req.method === 'GET' && url === '/api/grok/briefing') {
+    const GROK_TOKEN = process.env.GROK_API_TOKEN;
+    if (!GROK_TOKEN) {
+      return json(res, 503, { erro: 'Endpoint Grok desabilitado — defina GROK_API_TOKEN no .env do servidor.' });
+    }
+    const auth   = req.headers['authorization'] || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : (req.headers['x-grok-token'] || '');
+    if (bearer !== GROK_TOKEN) {
+      return json(res, 401, { erro: 'Token inválido ou ausente.' });
+    }
+
+    const relogioSP = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+    }).format(new Date());
+    const geradoEm = relogioSP.replace(' ', 'T') + '-03:00';
+
+    const ativos = lerDados().pilar_processos.filter(p => p.status === 'ativo');
+    const processos = ativos.map(proc => {
+      const g = proc.dados_gerais || {};
+      // produtos = descrições DISTINTAS dos itens (truncadas) — sem qtd, FOB ou custo
+      const produtos = [];
+      (proc.itens || []).forEach(it => {
+        const d = String(it.descricao || '').trim().slice(0, 80);
+        if (d && !produtos.includes(d)) produtos.push(d);
+      });
+      return {
+        processo:  proc.numero,
+        status:    proc.status,
+        cliente:   g.cliente     || null,
+        fornecedor: g.fornecedor || null,
+        pais:      g.pais        || null,
+        produtos,
+        datas: {
+          embarque:        g.prev_embarque        || null,
+          chegada_porto:   g.prev_chegada_porto   || null,
+          chegada_cliente: g.prev_chegada_cliente || null,
+        },
+      };
+    });
+
+    json(res, 200, { geradoEm, processosAtivos: ativos.length, processos });
+    return;
+  }
+
   // ── POST /api/ia/chat ──────────────────────────────────────────────────────
   // Body: { fluxo: "qualificacao"|"proposta", mensagens: [{role, content}, ...] }
   // A API Anthropic é stateless: o frontend envia o histórico completo a cada turno.
