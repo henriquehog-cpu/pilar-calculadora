@@ -294,8 +294,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
       <div class="field">
         <label>Regime Tributário</label>
         <select id="regime" onchange="calcAll()">
+          <option value="real" selected>Lucro Real</option>
           <option value="presumido">Lucro Presumido</option>
-          <option value="real">Lucro Real</option>
         </select>
         <span class="note">Presumido não credita importação; IRPJ/CSLL sobre base presumida</span>
       </div>
@@ -1110,7 +1110,7 @@ function n(id) { return parseFloat(document.getElementById(id)?.value) || 0; }
 // Regime tributário atual da calculadora. Default 'presumido' (empresa opera nesse
 // regime); simulações legadas sem o campo são tratadas como 'real' no applySimState
 // para preservar seus resultados (diff zero). 'real' reproduz o motor anterior.
-function getRegime() { return document.getElementById('regime')?.value || 'presumido'; }
+function getRegime() { return document.getElementById('regime')?.value || 'real'; }
 
 // Modelo tributário: 'atual' (2026, histórico) | 'reforma' (2027, CBS/IBS). Default 'atual'
 // → motor idêntico ao anterior (diff zero). Em 'reforma': PIS/COFINS de importação e de venda
