@@ -190,6 +190,7 @@ Mesma forma do Omie + `origem:'generico'`. Base de alíquotas por produto/NCM.
 | `GET /api/impostos-posvenda` | **Read-only**. Impostos pós-venda por processo via a régua única (`calc-processo.js`). |
 | `GET /api/grok/briefing` | **Read-only, p/ agente externo (Grok Bot). Token OBRIGATÓRIO** (variável de ambiente `GROK_API_TOKEN`, injetada no PM2 como `ANTHROPIC_API_KEY`; sem a var → **503**, nunca abre por omissão). Aceita `Authorization: Bearer <token>` **ou** header `X-Grok-Token`. Retorna só o **operacional** dos processos `status==='ativo'`: `processo`, `cliente`, `fornecedor`, `pais`, `produtos` (descrições DISTINTAS dos itens, truncadas em 80 ch) e `datas` (embarque/porto/cliente). **NÃO expõe** custos, FOB, quantidade, margens, impostos nem câmbios. Só GET — o agente não escreve. Fonte: `montarBriefingGrok()`. |
 | `POST /api/grok/mcp` | **Servidor MCP (Streamable HTTP, JSON-RPC 2.0)** — é o que o Grok Bot registra como conector "HTTPS remoto". Mesma proteção do briefing (`GROK_API_TOKEN` via `Authorization: Bearer` ou `X-Grok-Token`, passado nos "Cabeçalhos HTTP" do Grok). **Stateless** (sem sessão). Métodos: `initialize`, `tools/list`, `tools/call`, `ping`; notificações (sem id) → **202** sem corpo. Uma tool: **`listar_processos_ativos`** (= `montarBriefingGrok`, mesma blindagem sem custo/FOB/margem). GET → 405 (sem SSE). |
+| `POST /api/grok/acoes` | **MCP de ESCRITA (Fase 2)** — 2º conector do Grok ("ações"). Token SEPARADO `GROK_WRITE_TOKEN` (revogável sem afetar a leitura; sem a var → 503). Rate limit `GROK_WRITE_LIMIT`/min (janela deslizante, conta tentativas) + tamanho máx. por nota/demanda. Tools: **`anexar_nota_pesquisa(processo, texto)`** → `push` em `proc.notas_grok[]`; **`abrir_demanda(titulo, descricao?, cliente?)`** → `push` em `pilar_demandas`. **Tudo append-only e nasce `status:"pendente"`, `fonte:"grok"`** — só vale após aprovação humana no painel. Nunca toca `dados_gerais`/custos/itens/financeiro. Loga em `gravacoes.jsonl` (`modo: grok_nota`/`grok_demanda`). |
 | `POST /api/ia/chat` | Chat com IA. Valida `fluxo` (`qualificacao`/`proposta`/`extracao`) + `mensagens`; teto de base64 (imagens); rate-limit 20/min; `systemPrompt` de `prompts/<fluxo>.md`; chama `chamarAnthropic`. |
 
 ### Auto-sync do `dados.json` (frontend → backend)
@@ -1049,9 +1050,20 @@ Integração com agentes da xAI (Grok Bot) pelo mesmo padrão da Astrid: o agent
     `https://painel.pilarimports.com.br/api/grok/mcp`, Cabeçalho HTTP `Authorization: Bearer <GROK_API_TOKEN>`.
   - Ambos expõem só o operacional dos processos ativos (sem custo/FOB/margem/imposto/câmbio), via
     `montarBriefingGrok()`. `grok-briefing.openapi.yaml` documenta o REST (não é o que o Grok consome).
-- **Decisão de projeto:** escrita de agente externo fica para uma fase 2 **com validação forte**,
-  por causa dos incidentes de escrita defeituosa já registrados (PIL-007/008/010/021). O token do
-  Grok é de leitura e escopo mínimo — lembrar que bots da mesma conta Grok dividem o ambiente.
+- **Fase 2 (implementada, dez/2026) — escrita com aprovação humana:** 2º conector do Grok ("ações")
+  aponta p/ `POST /api/grok/acoes` (MCP de escrita) com `GROK_WRITE_TOKEN` próprio. Duas tools,
+  ambas **append-only e nascendo `pendente`**: `anexar_nota_pesquisa` (→ `proc.notas_grok[]`) e
+  `abrir_demanda` (→ `pilar_demandas` com `fonte:grok`). **Divisão de raias:** Astrid escreve
+  operacional/financeiro (`dados_gerais`, fatias financeiras); Grok escreve só nota/demanda. Sem
+  sobreposição.
+  - **Controle:** token de escrita separado (revogável só a escrita), rate limit + tamanho, tudo
+    logado. Nada vale até aprovação humana.
+  - **Painel:** tela **"Pendências do Grok"** (`renderGrokPendencias`, rota `#/grok-pendencias`,
+    item no menu com badge de contagem `#grok-badge` atualizado em `_despacharHash`). Lista notas
+    pendentes (por processo) e demandas `fonte:grok` pendentes, com **Aprovar/Rejeitar**
+    (`grokDecidirNota` → merge em `/api/processos`; `grokDecidirDemanda` → merge em `/api/demandas`).
+    Status vira `aprovada`/`rejeitada` + `decidido_em`. Texto externo é escapado com `_grokEsc`.
+    A lista "Nova Demanda" filtra `fonte!=='grok'` (demandas do Grok só aparecem na tela de pendências).
 
 ### IA da Nova Demanda / documentos
 `POST /api/ia/chat` com `fluxo ∈ {qualificacao, proposta, extracao}`; system prompts em

@@ -34,6 +34,14 @@ const IA_MAX_TOKENS   = 2048;
 const IA_RATE_LIMIT   = 20;     // máx. de requisições
 const IA_RATE_WINDOW  = 60000;  // por janela (ms) = 1 minuto
 
+// ── Grok — escrita (Fase 2) ───────────────────────────────────────────────────
+// Limites de contenção para o agente externo que ESCREVE (notas/demandas pendentes).
+const GROK_NOTA_MAX      = 2000;   // tamanho máx. (chars) do texto de uma nota
+const GROK_DEMANDA_MAX   = 2000;   // tamanho máx. (chars) da descrição de uma demanda
+const GROK_WRITE_LIMIT   = 15;     // máx. de escritas
+const GROK_WRITE_WINDOW  = 60000;  // por janela (ms) = 1 minuto
+let   _grokWriteHits     = [];      // timestamps das escritas recentes (rate limit em memória)
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js':   'application/javascript',
@@ -594,6 +602,64 @@ function montarBriefingGrok() {
     };
   });
   return { geradoEm, processosAtivos: ativos.length, processos };
+}
+
+// ── Escrita Grok (Fase 2) — append-only, tudo nasce "pendente" ────────────────
+// Token de ESCRITA separado do de leitura: pode-se revogar a escrita (remover
+// GROK_WRITE_TOKEN) sem afetar a leitura. 'disabled' se a var não existe.
+function grokWriteAuthStatus(req) {
+  const T = process.env.GROK_WRITE_TOKEN;
+  if (!T) return 'disabled';
+  const auth   = req.headers['authorization'] || '';
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : (req.headers['x-grok-token'] || '');
+  return bearer === T ? 'ok' : 'bad';
+}
+// Rate limit em memória (janela deslizante). true = pode gravar; false = estourou.
+function grokRateOk() {
+  const agora = Date.now();
+  _grokWriteHits = _grokWriteHits.filter(t => agora - t < GROK_WRITE_WINDOW);
+  if (_grokWriteHits.length >= GROK_WRITE_LIMIT) return false;
+  _grokWriteHits.push(agora);
+  return true;
+}
+function _grokId(pref) { return pref + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+
+// Acrescenta uma NOTA DE PESQUISA pendente a um processo (append em notas_grok[]).
+// Por construção não toca nenhum outro campo do processo.
+function grokAppendNota(numero, texto, req) {
+  const num = String(numero == null ? '' : numero).trim();
+  const txt = String(texto  == null ? '' : texto ).trim();
+  if (!num) return { erro: 'Informe o número do processo (ex.: PIL-009-2026).' };
+  if (!txt) return { erro: 'Texto da nota vazio.' };
+  if (txt.length > GROK_NOTA_MAX) return { erro: `Nota longa demais (máx. ${GROK_NOTA_MAX} caracteres).` };
+  const dados = lerDados();
+  const proc  = dados.pilar_processos.find(p => String(p.numero) === num);
+  if (!proc) return { erro: `Processo ${num} não encontrado.` };
+  if (!Array.isArray(proc.notas_grok)) proc.notas_grok = [];
+  const nota = { id: _grokId('nota'), texto: txt, fonte: 'grok', status: 'pendente', criado_em: new Date().toISOString() };
+  const antes = JSON.parse(JSON.stringify(dados.pilar_processos));
+  proc.notas_grok.push(nota);
+  proc.atualizado_em = new Date().toISOString();
+  salvarDados(dados);
+  logGravacao(req, 'pilar_processos', antes, dados.pilar_processos, { modo: 'grok_nota', processo: num });
+  return { ok: true, nota_id: nota.id, processo: num, status: 'pendente' };
+}
+// Abre uma DEMANDA pendente (fatia pilar_demandas), sempre fonte=grok, status=pendente.
+function grokAbrirDemanda(params, req) {
+  const t = String(params && params.titulo    != null ? params.titulo    : '').trim();
+  const d = String(params && params.descricao != null ? params.descricao : '').trim();
+  const c = params && params.cliente ? String(params.cliente).trim().slice(0, 120) : null;
+  if (!t) return { erro: 'Informe um título para a demanda.' };
+  if (d.length > GROK_DEMANDA_MAX) return { erro: `Descrição longa demais (máx. ${GROK_DEMANDA_MAX} caracteres).` };
+  const dados = lerDados();
+  if (!Array.isArray(dados.pilar_demandas)) dados.pilar_demandas = [];
+  const dem = { id: _grokId('dem'), titulo: t.slice(0, 200), descricao: d, cliente: c,
+                fonte: 'grok', status: 'pendente', criado_em: new Date().toISOString() };
+  const antes = JSON.parse(JSON.stringify(dados.pilar_demandas));
+  dados.pilar_demandas.push(dem);
+  salvarDados(dados);
+  logGravacao(req, 'pilar_demandas', antes, dados.pilar_demandas, { modo: 'grok_demanda' });
+  return { ok: true, demanda_id: dem.id, status: 'pendente' };
 }
 
 const server = http.createServer((req, res) => {
@@ -1247,6 +1313,87 @@ const server = http.createServer((req, res) => {
         if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
         // Notificações (sem id), ex.: notifications/initialized → sem resposta.
         if (id === null) return null;
+        return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Método não suportado: ' + method } };
+      };
+
+      cors(res);
+      if (Array.isArray(msg)) {
+        const out = msg.map(handleOne).filter(x => x !== null);
+        if (!out.length) { res.writeHead(202); res.end(); return; }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(out));
+        return;
+      }
+      const r = handleOne(msg);
+      if (r === null) { res.writeHead(202); res.end(); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(r));
+    }).catch(() => json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+    return;
+  }
+
+  // ── /api/grok/acoes — servidor MCP de ESCRITA (Streamable HTTP, JSON-RPC) ──────
+  // Conector SEPARADO do Grok Bot ("ações"), com GROK_WRITE_TOKEN próprio (revogável
+  // sem afetar a leitura). Duas tools, ambas append-only e nascendo "pendente":
+  //   • anexar_nota_pesquisa(processo, texto)
+  //   • abrir_demanda(titulo, descricao?, cliente?)
+  // Rate limit + tamanho máx. aplicados. Stateless; responde application/json.
+  if (url === '/api/grok/acoes') {
+    const st = grokWriteAuthStatus(req);
+    if (st === 'disabled') return json(res, 503, { erro: 'Escrita Grok desabilitada — defina GROK_WRITE_TOKEN no servidor.' });
+    if (st === 'bad')      return json(res, 401, { erro: 'Token de escrita inválido ou ausente.' });
+
+    if (req.method === 'GET') {
+      cors(res);
+      res.writeHead(405, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Use POST (JSON-RPC); SSE não suportado.' } }));
+      return;
+    }
+    if (req.method !== 'POST') { cors(res); res.writeHead(405); res.end(); return; }
+
+    readBody(req).then(msg => {
+      const TOOLS = [
+        { name: 'anexar_nota_pesquisa',
+          description: 'Anexa uma NOTA DE PESQUISA a um processo da PILAR. A nota entra como PENDENTE e só vale após aprovação humana no painel. Use para registrar o que você apurou (reputação de fornecedor, risco de atraso, achado de mercado). Não altera datas, custos nem itens.',
+          inputSchema: { type: 'object', properties: {
+            processo: { type: 'string', description: 'Número do processo, ex.: PIL-009-2026' },
+            texto:    { type: 'string', description: `Texto da nota (máx. ${GROK_NOTA_MAX} caracteres)` },
+          }, required: ['processo', 'texto'], additionalProperties: false } },
+        { name: 'abrir_demanda',
+          description: 'Abre uma DEMANDA/sugestão nova para revisão humana. Entra como PENDENTE. Use para propor uma ação (ex.: cotar fornecedor alternativo, investigar atraso). Não cria processo nem cotação.',
+          inputSchema: { type: 'object', properties: {
+            titulo:    { type: 'string', description: 'Título curto da demanda' },
+            descricao: { type: 'string', description: `Descrição (máx. ${GROK_DEMANDA_MAX} caracteres)` },
+            cliente:   { type: 'string', description: 'Cliente relacionado (opcional)' },
+          }, required: ['titulo'], additionalProperties: false } },
+      ];
+      const toolResult = (obj) => {
+        const isErr = !!(obj && obj.erro);
+        return { content: [{ type: 'text', text: isErr ? ('ERRO: ' + obj.erro) : JSON.stringify(obj) }], isError: isErr };
+      };
+      const handleOne = (m) => {
+        const id     = (m && m.id !== undefined) ? m.id : null;
+        const method = m && m.method;
+        if (method === 'initialize') {
+          const pv = (m.params && m.params.protocolVersion) || '2025-06-18';
+          return { jsonrpc: '2.0', id, result: { protocolVersion: pv, capabilities: { tools: {} },
+            serverInfo: { name: 'pilar-painel-acoes', version: '1.0.0' } } };
+        }
+        if (method === 'tools/list') return { jsonrpc: '2.0', id, result: { tools: TOOLS } };
+        if (method === 'tools/call') {
+          const nome = m.params && m.params.name;
+          const args = (m.params && m.params.arguments) || {};
+          if (nome !== 'anexar_nota_pesquisa' && nome !== 'abrir_demanda') {
+            return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Ferramenta desconhecida: ' + nome } };
+          }
+          if (!grokRateOk()) return { jsonrpc: '2.0', id, result: toolResult({ erro: `Limite de escrita atingido (${GROK_WRITE_LIMIT}/min). Tente novamente em instantes.` }) };
+          const out = (nome === 'anexar_nota_pesquisa')
+            ? grokAppendNota(args.processo, args.texto, req)
+            : grokAbrirDemanda(args, req);
+          return { jsonrpc: '2.0', id, result: toolResult(out) };
+        }
+        if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };
+        if (id === null) return null;  // notificações
         return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Método não suportado: ' + method } };
       };
 

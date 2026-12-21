@@ -436,6 +436,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     <a class="nav-link" href="#" onclick="return navTo(this, renderNovaDemanda)">
       <span class="nav-icon">💬</span> Nova Demanda
     </a>
+    <a class="nav-link" href="#" onclick="return navTo(this, renderGrokPendencias)">
+      <span class="nav-icon">🤖</span> Pendências do Grok <span id="grok-badge" style="display:none;margin-left:6px;background:#E65100;color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700"></span>
+    </a>
 
     <div class="nav-sep">Documentos</div>
     <a class="nav-link" href="#" onclick="return navTo(this, renderOrderRequest)">
@@ -495,6 +498,7 @@ const ROTAS = {
   'novo-processo':      { fn: () => renderNovoProcesso(), nav: 'renderNovoProcesso' },
   'processos':          { fn: renderProcessos,           nav: 'renderProcessos' },
   'nova-demanda':       { fn: renderNovaDemanda,          nav: 'renderNovaDemanda' },
+  'grok-pendencias':    { fn: renderGrokPendencias,       nav: 'renderGrokPendencias' },
   'order-request':      { fn: renderOrderRequest,        nav: 'renderOrderRequest' },
   'proposta':           { fn: renderProposta,            nav: 'renderProposta' },
   'pedido-embarque':    { fn: renderPedidoEmbarque,      nav: 'renderPedidoEmbarque' },
@@ -509,7 +513,7 @@ const ROTAS = {
 const _fnParaHash = new Map([
   [renderDashboard, '#/dashboard'], [renderRelatorioGeral, '#/relatorio'],
   [renderNovoProcesso, '#/novo-processo'], [renderProcessos, '#/processos'],
-  [renderNovaDemanda, '#/nova-demanda'],
+  [renderNovaDemanda, '#/nova-demanda'], [renderGrokPendencias, '#/grok-pendencias'],
   [renderOrderRequest, '#/order-request'], [renderProposta, '#/proposta'],
   [renderPedidoEmbarque, '#/pedido-embarque'], [renderResumoDespachante, '#/resumo-despachante'],
   [renderFluxoCaixa, '#/fluxo-caixa'], [renderCambio, '#/cambio'], [renderCatalogo, '#/catalogo'],
@@ -527,6 +531,7 @@ function _procPorNumero(numero) {
 
 // Lê o hash atual e renderiza o módulo correspondente (dados já carregados)
 function _despacharHash() {
+  if (typeof atualizarBadgeGrok === 'function') atualizarBadgeGrok();
   const partes = (location.hash || '').replace(/^#\/?/, '').split('/').filter(Boolean);
 
   // #/processo/{numero}  e  #/processo/{numero}/financeiro
@@ -8743,6 +8748,108 @@ function _demandas() {
   catch { return []; }
 }
 
+// ── Pendências do Grok (Fase 2) — aprovação humana do que o agente propôs ──────
+// Escape robusto p/ texto externo (vem do Grok): neutraliza < > & " '.
+function _grokEsc(s) {
+  return (s == null ? '' : String(s)).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+// Notas pendentes (achatadas: uma entrada por nota, com o processo de origem).
+function _grokNotasPendentes() {
+  const out = [];
+  JSON.parse(localStorage.getItem('pilar_processos') || '[]').forEach(p => {
+    (p.notas_grok || []).forEach(n => {
+      if (n && n.status === 'pendente') out.push({ numero: p.numero, cliente: (p.dados_gerais || {}).cliente || '', nota: n });
+    });
+  });
+  return out;
+}
+function _grokDemandasPendentes() {
+  return _demandas().filter(d => d && d.fonte === 'grok' && d.status === 'pendente');
+}
+// Badge no menu: total de itens pendentes. Chamado em cada navegação e após decisões.
+function atualizarBadgeGrok() {
+  const el = document.getElementById('grok-badge');
+  if (!el) return;
+  const n = _grokNotasPendentes().length + _grokDemandasPendentes().length;
+  if (n > 0) { el.textContent = n; el.style.display = ''; } else { el.style.display = 'none'; }
+}
+// Entrada da rota: garante demandas frescas do servidor e então desenha.
+function renderGrokPendencias() {
+  (typeof _apiCarregarDemandas === 'function' ? _apiCarregarDemandas() : Promise.resolve())
+    .then(_renderGrokPendencias).catch(_renderGrokPendencias);
+}
+function _renderGrokPendencias() {
+  const notas = _grokNotasPendentes();
+  const dem   = _grokDemandasPendentes();
+  atualizarBadgeGrok();
+  const fmtDt = iso => { try { return new Date(iso).toLocaleString('pt-BR'); } catch { return ''; } };
+
+  const notasHtml = notas.length ? notas.map(x => `
+    <div class="card" style="margin-bottom:10px;padding:14px">
+      <div style="font-size:12px;color:var(--cinza-med);margin-bottom:6px">
+        <strong>${_grokEsc(x.numero)}</strong> · ${_grokEsc(x.cliente)} · ${fmtDt(x.nota.criado_em)}
+      </div>
+      <div style="white-space:pre-wrap;margin-bottom:10px">${_grokEsc(x.nota.texto)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-s" style="background:#2E7D32;color:#fff" onclick="grokDecidirNota('${_grokEsc(x.numero)}','${_grokEsc(x.nota.id)}','aprovada')">✓ Aprovar</button>
+        <button class="btn btn-s" style="background:#C62828;color:#fff" onclick="grokDecidirNota('${_grokEsc(x.numero)}','${_grokEsc(x.nota.id)}','rejeitada')">✕ Rejeitar</button>
+        <button class="btn btn-s" onclick="location.hash='#/processo/'+encodeURIComponent('${_grokEsc(x.numero)}')">Abrir processo</button>
+      </div>
+    </div>`).join('') : '<div style="color:var(--cinza-med);font-size:13px">Nenhuma nota pendente.</div>';
+
+  const demHtml = dem.length ? dem.map(d => `
+    <div class="card" style="margin-bottom:10px;padding:14px">
+      <div style="font-size:12px;color:var(--cinza-med);margin-bottom:6px">
+        ${d.cliente ? _grokEsc(d.cliente) + ' · ' : ''}${fmtDt(d.criado_em)}
+      </div>
+      <div style="font-weight:600;margin-bottom:4px">${_grokEsc(d.titulo)}</div>
+      ${d.descricao ? `<div style="white-space:pre-wrap;margin-bottom:10px">${_grokEsc(d.descricao)}</div>` : ''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-s" style="background:#2E7D32;color:#fff" onclick="grokDecidirDemanda('${_grokEsc(d.id)}','aprovada')">✓ Aprovar</button>
+        <button class="btn btn-s" style="background:#C62828;color:#fff" onclick="grokDecidirDemanda('${_grokEsc(d.id)}','rejeitada')">✕ Rejeitar</button>
+      </div>
+    </div>`).join('') : '<div style="color:var(--cinza-med);font-size:13px">Nenhuma demanda pendente.</div>';
+
+  document.getElementById('vc').innerHTML = `
+    <div style="max-width:860px">
+      <h2 style="margin:0 0 4px">🤖 Pendências do Grok</h2>
+      <p style="color:var(--cinza-med);font-size:13px;margin:0 0 18px">
+        O que o agente Grok propôs. Nada vale até você <strong>aprovar</strong>. Rejeitar descarta o item.
+      </p>
+      <h3 style="margin:0 0 8px">Notas de pesquisa <span style="color:var(--cinza-med);font-weight:400">(${notas.length})</span></h3>
+      ${notasHtml}
+      <h3 style="margin:22px 0 8px">Demandas sugeridas <span style="color:var(--cinza-med);font-weight:400">(${dem.length})</span></h3>
+      ${demHtml}
+    </div>`;
+}
+// Decisão sobre uma NOTA: grava status no processo (cache + merge no servidor).
+function grokDecidirNota(numero, notaId, novoStatus) {
+  const todos = JSON.parse(localStorage.getItem('pilar_processos') || '[]');
+  const p = todos.find(x => String(x.numero) === String(numero));
+  if (!p || !Array.isArray(p.notas_grok)) return;
+  const n = p.notas_grok.find(x => String(x.id) === String(notaId));
+  if (!n) return;
+  n.status = novoStatus;
+  n.decidido_em = new Date().toISOString();
+  p.atualizado_em = new Date().toISOString();
+  localStorage.setItem('pilar_processos', JSON.stringify(todos)); // cache + hook de sync
+  _apiSalvarProcessos(todos);                                     // MERGE /api/processos
+  toast(novoStatus === 'aprovada' ? '✓ Nota aprovada.' : '✕ Nota rejeitada.');
+  _renderGrokPendencias();
+}
+// Decisão sobre uma DEMANDA do Grok: grava status (merge por id em /api/demandas).
+function grokDecidirDemanda(demId, novoStatus) {
+  const arr = _demandas();
+  const d = arr.find(x => String(x.id) === String(demId));
+  if (!d) return;
+  d.status = novoStatus;
+  d.decidido_em = new Date().toISOString();
+  _apiSalvarDemandas(arr);
+  toast(novoStatus === 'aprovada' ? '✓ Demanda aprovada.' : '✕ Demanda rejeitada.');
+  _renderGrokPendencias();
+}
+
 // ── Simulações: o painel não as edita, mas precisa do cache para NÃO apagá-las ─
 // no POST /api/dados (overwrite do arquivo inteiro). Mesmo padrão das demandas:
 // lê do servidor e atualiza o cache via _lsSetOrig (sem disparar o hook de sync).
@@ -9159,7 +9266,8 @@ function ndSalvarConfirmar() {
 function ndRenderLista() {
   const el = document.getElementById('nd-lista');
   if (!el) return;
-  const arr = _demandas().slice().reverse(); // mais recentes primeiro
+  // Demandas do Grok (fonte==='grok') vivem na tela "Pendências do Grok", não aqui.
+  const arr = _demandas().filter(d => d && d.fonte !== 'grok').slice().reverse(); // mais recentes primeiro
   if (!arr.length) {
     el.innerHTML = '<div style="color:var(--cinza-med);font-size:13px">Nenhuma demanda salva ainda.</div>';
     return;
