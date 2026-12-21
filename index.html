@@ -1382,6 +1382,13 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   const custoImpTotal = custoProcesso - credTotal - (cobreCambio ? 0 : fobRS);   // = col45 (−FOB se FOC)
   const custoImpUnit  = custoImpTotal / qtd;          // = col46
 
+  // Alíquota de PIS/COFINS de VENDA segue o REGIME (correção dez/2026):
+  //   • Lucro Real      → não-cumulativo: 1,65% + 7,6% = 9,25%
+  //   • Lucro Presumido → cumulativo:     0,65% + 3,0% = 3,65%
+  // Espelha calc.js (painel). Em reforma=true não é usada (CBS substitui PIS/COFINS na venda).
+  const pisVendaEf = (regime === 'presumido') ? 0.0065 : 0.0165;
+  const cofVendaEf = (regime === 'presumido') ? 0.03   : 0.076;
+
   // cfRat para exibição (fixos rateados, exceto frete rodo)
   const cfRat = siscomexRat + afrmmItem + despRat + difFreteItem
               + agenteRat + armazItem + capatItem + oplogItem;
@@ -1402,8 +1409,8 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
       const _ipiV   = pv * ipiEf / (1 + ipiEf);              // 0 em reforma
       const _icmsEf = pv * icmsEfRate(aliq);                 // [A] BC usa icmsEf (1,5% inter | 14% interna MG)
       const _bcV    = Math.max(0, pv - _ipiV - _icmsEf);    // [A] BC = PV − IPI − icmsEf
-      const _pisV   = reforma ? 0 : _bcV * aliq.pis_venda;
-      const _cofV   = reforma ? 0 : _bcV * aliq.cof_venda;
+      const _pisV   = reforma ? 0 : _bcV * pisVendaEf;
+      const _cofV   = reforma ? 0 : _bcV * cofVendaEf;
       const _cbsV   = reforma ? _bcV * cbs : 0;              // CBS de venda substitui PIS/COFINS
       const _o24    = custoImpUnit + _com + _pisV + _cofV + _cbsV + _icmsEf + _ipiV;  // [B] oplog já incluído no custoImpUnit
       const _o26    = pv - _o24;                             // lucro unitário antes IR
@@ -1429,8 +1436,8 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   const icmsEf  = pv * icmsEfRate(aliq);                      // ICMS efetivo (1,5% inter | 14% interna MG)
   // [A] BC PIS/COFINS = PV − IPI − icmsEf (efetivo), espelho de O27 da planilha
   const bcVenda = Math.max(0, pv - ipiV - icmsEf);
-  const pisV    = reforma ? 0 : bcVenda * aliq.pis_venda;
-  const cofV    = reforma ? 0 : bcVenda * aliq.cof_venda;
+  const pisV    = reforma ? 0 : bcVenda * pisVendaEf;
+  const cofV    = reforma ? 0 : bcVenda * cofVendaEf;
   const cbsV    = reforma ? bcVenda * cbs : 0;               // CBS de venda (débito) — substitui PIS/COFINS
 
   // [B] O24 = custo total unitário antes da nota (oplog já dentro do custoImpUnit)

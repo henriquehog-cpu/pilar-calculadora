@@ -69,11 +69,12 @@ const Calc = (() => {
     }
 
     const aliq = { ...defaultAliq(), ...(item.aliquotas || {}) };
-    // Harmonização Fase 2: PIS/COFINS de VENDA são cumulativos (Lucro Presumido),
-    // fixos em 0,65%/3% nos DOIS regimes — sobrescreve o que veio do catálogo Omie
-    // (1,65%/7,6% não-cumulativo). As alíquotas de IMPORTAÇÃO continuam vindo do NCM.
-    aliq.pis_venda    = 0.0065;
-    aliq.cofins_venda = 0.03;
+    // PIS/COFINS de VENDA NÃO vêm mais destes campos: a alíquota efetiva é definida
+    // por REGIME em pisVendaEf/cofVendaEf (Real 1,65+7,6 não-cumulativo; Presumido
+    // 0,65+3,0 cumulativo) — ver correção abaixo. Mantém-se o carimbo por compat. de
+    // leitura externa, mas ele não entra no cálculo da venda. Importação continua do NCM.
+    aliq.pis_venda    = (regime === 'presumido') ? 0.0065 : 0.0165;
+    aliq.cofins_venda = (regime === 'presumido') ? 0.03   : 0.076;
     const qtd  = Number(item.quantidade)   || 0;
     const fob  = Number(item.fob_unit_usd) || 0;
     const cont = Number(item.containers)   || 1;
@@ -149,6 +150,16 @@ const Calc = (() => {
     const custoImpTotal = custoProcesso - credTotal;
     const custoImpUnit  = custoImpTotal / qtd;
 
+    // Alíquota de PIS/COFINS de VENDA segue o REGIME (correção dez/2026):
+    //   • Lucro Real      → não-cumulativo: 1,65% + 7,6% = 9,25%
+    //   • Lucro Presumido → cumulativo:     0,65% + 3,0% = 3,65%
+    // Antes era fixa em 0,65/3,0 para ambos — no Real isso subtributava a saída
+    // (creditava a importação como não-cumulativo, mas tributava a venda como cumulativo),
+    // inflando artificialmente a diferença para o CBS da reforma. Em reforma=true não é
+    // usada (CBS substitui PIS/COFINS na venda).
+    const pisVendaEf = (regime === 'presumido') ? 0.0065 : 0.0165;
+    const cofVendaEf = (regime === 'presumido') ? 0.03   : 0.076;
+
     // Custos fixos rateados para exibição
     const cfRat = siscomexRat + afrmm + despRat + difFrete + agenteC + armazC + capatC + oplogC;
 
@@ -164,8 +175,8 @@ const Calc = (() => {
         const _ipiV   = pv * ipiEf / (1 + ipiEf);            // 0 em reforma
         const _icmsEf = pv * aliq.reg_espec_inter;
         const _bcV    = Math.max(0, pv - _ipiV - _icmsEf);
-        const _pisV   = reforma ? 0 : _bcV * aliq.pis_venda;
-        const _cofV   = reforma ? 0 : _bcV * aliq.cofins_venda;
+        const _pisV   = reforma ? 0 : _bcV * pisVendaEf;
+        const _cofV   = reforma ? 0 : _bcV * cofVendaEf;
         const _cbsV   = reforma ? _bcV * cbs : 0;            // CBS de venda substitui PIS/COFINS
         const _o24    = custoImpUnit + _com + _pisV + _cofV + _cbsV + _icmsEf + _ipiV;
         const _o26    = pv - _o24;
@@ -187,8 +198,8 @@ const Calc = (() => {
     const ipiV    = pv * ipiEf / (1 + ipiEf);              // 0 em reforma
     const icmsEf  = pv * aliq.reg_espec_inter;
     const bcVenda = Math.max(0, pv - ipiV - icmsEf);
-    const pisV    = reforma ? 0 : bcVenda * aliq.pis_venda;
-    const cofV    = reforma ? 0 : bcVenda * aliq.cofins_venda;
+    const pisV    = reforma ? 0 : bcVenda * pisVendaEf;
+    const cofV    = reforma ? 0 : bcVenda * cofVendaEf;
     const cbsV    = reforma ? bcVenda * cbs : 0;           // CBS de venda (débito) — substitui PIS/COFINS
 
     const o24       = custoImpUnit + com + pisV + cofV + cbsV + icmsEf + ipiV;

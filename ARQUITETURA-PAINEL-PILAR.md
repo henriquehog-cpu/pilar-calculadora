@@ -688,9 +688,15 @@ original — diff zero). Persistido em `getSimState().regime`. Diferenças vs. L
   dentro do loop, como sempre. Efeito colateral esperado no Presumido: o `irAdic`/lucro
   **por item** na tela não incluem o adicional (ele só existe no agregado) — mesmo
   comportamento do painel.
-- **PIS/COFINS de venda:** **0,65% / 3%** (cumulativo) em **ambos** os regimes — o motor
-  já aplicava essas alíquotas (vindas do catálogo NCM), independentemente das labels
-  antigas da tela que diziam "1,65%/7,6%" (corrigidas).
+- **PIS/COFINS de venda (corrigido dez/2026): segue o REGIME.** **Lucro Real → 1,65% + 7,6%
+  = 9,25%** (não-cumulativo); **Lucro Presumido → 0,65% + 3,0% = 3,65%** (cumulativo).
+  Implementado como `pisVendaEf`/`cofVendaEf` em `calc.js` e no `index.html` (espelho), a
+  partir de `regime`. Antes era fixo em 0,65/3,0 nos DOIS regimes — o que, no Real,
+  **subtributava a venda** (creditava a importação como não-cumulativo mas tributava a saída
+  como cumulativo) e **inflava artificialmente a diferença para o CBS da reforma**. Os campos
+  `aliq.pis_venda`/`cofins_venda` ainda recebem o valor por regime (compat. de leitura), mas
+  o cálculo da venda usa `pisVendaEf`/`cofVendaEf`. Em `reforma=true` não se aplica (CBS
+  substitui PIS/COFINS na venda).
 
 Validação cent-a-cent contra `referencia-presumido.xlsx` (aba `CALCULO GERAL`): base
 presumida 44.482,15, IRPJ 6.672,32, CSLL 4.003,39, adicional 0 — batem. Real com
@@ -733,7 +739,8 @@ dentro do `calcItem`:
   Presumido 2027 o custo final cai vs. hoje (passa a creditar).
 - **Venda:** `pisV = cofV = 0`; `cbsV = bcV × cbs` (substitui PIS/COFINS de saída, mesma alíquota);
   `ipiV = 0`; **ICMS de venda mantido** (`icmsEf`, reg. especial — IBS de saída só pega tração de
-  2029 em diante). PV sobe para manter a margem alvo (CBS 12% > PIS/COFINS 3,65%).
+  2029 em diante). PV sobe para manter a margem alvo na medida em que a alíquota de CBS supera
+  a de PIS/COFINS de saída do regime (Real 9,25% · Presumido 3,65%).
 - **Resumo Fiscal / anexo da cotação (`resumoFiscalCorpo`, `cotacaoCustosHtml`):** quando
   `t.reforma`, a seção Importação troca IPI/PIS/COFINS por **CBS Importação** + **IBS (0,1%
   informativo)**; o bloco de créditos vira **Crédito CBS**; a Venda troca PIS/COFINS por **CBS
@@ -968,10 +975,11 @@ Diferenças vs. Lucro Real (espelham a Fase 1 da calculadora):
 - **IRPJ/CSLL sobre base presumida:** por item, `ir = 15%×(pv×qtd×8%)`, `csll = 9%×(pv×qtd×8%)`
   (CSLL na mesma base de 8%, fiel à planilha, não 12%). O **adicional NÃO é apurado por item**
   no presumido (`irAdic=0` no item) — é agregado no processo (ver `npCalcResultado`).
-- **PIS/COFINS de venda:** cumulativo **0,65% / 3%** — a partir da Fase 2 o `calcItem`
-  **fixa** essas alíquotas de venda nos DOIS regimes (sobrescreve o 1,65%/7,6% herdado do
-  catálogo Omie), harmonizando com a calculadora. Isso alterou o resultado dos processos
-  Reais existentes (decisão do usuário; **não** é diff-zero para o Real). Import segue por NCM.
+- **PIS/COFINS de venda (corrigido dez/2026): por REGIME** — `calcItem` usa `pisVendaEf`/
+  `cofVendaEf`: **Real 1,65%+7,6% (9,25%, não-cumulativo)**, **Presumido 0,65%+3,0% (3,65%,
+  cumulativo)**. Reverte a "harmonização" anterior (que fixava 0,65/3,0 nos dois regimes e,
+  no Real, subtributava a saída). Import segue por NCM. **Re-precifica processos Reais**
+  (decisão do usuário).
 
 ### `Calc.calcItem(item, ctx)` — por item
 **Entradas:** item (`quantidade`, `fob_unit_usd`, `margem_pct`, `pv_fixo_usd?`,
