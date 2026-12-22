@@ -214,7 +214,18 @@ const Calc = (() => {
     // base agregada do processo (npCalcResultado) → irAdic do item = 0.
     const irAdic = (regime === 'presumido') ? 0 : Math.max(0, baseTotal - 60000) * 0.10;
 
-    const lucroLiqTotal = o26 * qtd - csll - ir - irAdic;
+    // ── Reforma 2027: créditos de CBS sobre SERVIÇOS nacionais e COMISSÃO (regra Sigrid/
+    // LC 214/2025). Premissa: o valor da despesa INCLUI a CBS → crédito = base × cbs/(1+cbs).
+    // Serviços creditáveis: dif. frete intl, despachante, agente, armazenagem, capatazia,
+    // operador logístico, frete rodoviário. NÃO entram AFRMM nem Siscomex (compõem a base da
+    // CBS-importação), nem o frete internacional do CIF (já creditado via CBS-importação).
+    // Fora da reforma = 0. Entram como ADIÇÃO ao resultado (não re-precificam o PV).
+    const cbsCredFator = reforma ? cbs / (1 + cbs) : 0;
+    const servCBSbase  = difFrete + despRat + agenteC + armazC + capatC + oplogC + frodC; // totais por item
+    const credCBSserv  = servCBSbase * cbsCredFator;
+    const credCBScom   = (com * qtd) * cbsCredFator;      // comissão: com é unitário → × qtd
+
+    const lucroLiqTotal = o26 * qtd - csll - ir - irAdic + credCBSserv + credCBScom;
     const margemReal    = pv > 0 ? (lucroLiqTotal / qtd) / pv : 0;
 
     return {
@@ -232,6 +243,7 @@ const Calc = (() => {
       pv, pvUSD: pv / taxaCliente, pvTotal: pv * qtd,
       com, ipiV, icmsEf, pisV, cofV, cbsV,
       o24, o26, csll, ir, irAdic,
+      credCBSserv, credCBScom,
       lucroLiqTotal, lucroUnit: lucroLiqTotal / qtd, margemReal
     };
   }

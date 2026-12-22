@@ -3282,6 +3282,8 @@ function npRenderResumoFiscal(proc, res) {
         ${row('Receita Total R$',  R(res.nf_total_brl))}
         ${row('Custo Final Total', R(custoFinal))}
         ${(res.difal > 0) ? row('DIFAL repassado', '− ' + R(res.difal), 'rf-credit') : ''}
+        ${(_reforma && res.cred_cbs_serv > 0)     ? row('Crédito CBS serviços', '+ ' + R(res.cred_cbs_serv),     'rf-credit') : ''}
+        ${(_reforma && res.cred_cbs_comissao > 0) ? row('Crédito CBS comissão', '+ ' + R(res.cred_cbs_comissao), 'rf-credit') : ''}
         ${sep}
         ${row('Lucro R$',  R(lucro),  'rf-bold ' + sinalCls)}
         ${row('Margem %',  P(margem), 'rf-bold ' + sinalCls)}

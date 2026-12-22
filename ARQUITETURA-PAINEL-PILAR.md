@@ -741,6 +741,20 @@ dentro do `calcItem`:
   `ipiV = 0`; **ICMS de venda mantido** (`icmsEf`, reg. especial — IBS de saída só pega tração de
   2029 em diante). PV sobe para manter a margem alvo na medida em que a alíquota de CBS supera
   a de PIS/COFINS de saída do regime (Real 9,25% · Presumido 3,65%).
+- **Créditos de CBS dos SERVIÇOS e da COMISSÃO (regra Sigrid / LC 214/2025, dez/2026):** além do
+  crédito da CBS-importação (acima), credita a CBS embutida nos **serviços nacionais** e na
+  **comissão**. Premissa: valor da despesa **inclui** a CBS → `crédito = base × cbs/(1+cbs)`.
+  Serviços creditáveis: **dif. frete intl, despachante, agente, armazenagem, capatazia, operador
+  logístico, frete rodoviário** (variáveis `difFrete/despRat/agenteC/armazC/capatC/oplogC/frodC`).
+  **NÃO entram:** AFRMM e Siscomex (compõem a base da CBS-importação) nem o frete internacional do
+  CIF (já creditado via CBS-importação — evita duplicar, art. 64 §4º). `credCBSserv` e `credCBScom`
+  são calculados por item em `calcItem` (calc.js e espelho index.html), **somados ao
+  `lucroLiqTotal`** (ADIÇÃO ao resultado — NÃO re-precificam o PV), agregados em `npCalcResultado`
+  (`cred_cbs_serv`, `cred_cbs_comissao`) e exibidos como `+` na seção **Resultado** do Resumo Fiscal
+  (só visão interna; **ocultos na cotação do cliente**). Validado contra o exemplo da Sigrid:
+  serviços R$ 4.020,72 (base 42.313,28 × 10,5%/1,105). **IR/CSLL** (item 8 da regra): se outras
+  despesas zerarem o lucro tributável no Real, a parcela não é devida — isso é decisão de
+  apuração da empresa, **não** automatizada por processo (o motor mantém IR/CSLL na base do regime).
 - **Resumo Fiscal / anexo da cotação (`resumoFiscalCorpo`, `cotacaoCustosHtml`):** quando
   `t.reforma`, a seção Importação troca IPI/PIS/COFINS por **CBS Importação** + **IBS (0,1%
   informativo)**; o bloco de créditos vira **Crédito CBS**; a Venda troca PIS/COFINS por **CBS

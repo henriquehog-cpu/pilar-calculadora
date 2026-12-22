@@ -77,6 +77,7 @@ function npCalcResultado(proc) {
   let totCBSimp=0, totIBSimp=0, totCBSv=0;
   let totCustoFinal=0, totPVBRL=0, totLucro=0;
   let totIcmsEf=0, totPisV=0, totCofV=0, totCSLL=0, totIR=0, totIRAdic=0, totCom=0, totIpiV=0;
+  let totCredCBSserv=0, totCredCBScom=0;  // reforma: créditos de CBS serviços/comissão (já somados no lucro)
 
   rItens.filter(Boolean).forEach(r => {
     totII        += r.ii;          totPIS      += r.pisImp;  totCOF      += r.cofImp;
@@ -90,6 +91,7 @@ function npCalcResultado(proc) {
     totIpiV      += r.ipiV * r.qtd;
     totCSLL      += r.csll;        totIR       += r.ir;    totIRAdic += r.irAdic;
     totCom       += r.com * r.qtd;
+    totCredCBSserv += (r.credCBSserv || 0); totCredCBScom += (r.credCBScom || 0);
   });
 
   // Adicional de IR no PRESUMIDO: apurado UMA vez sobre a base presumida AGREGADA do
@@ -134,6 +136,9 @@ function npCalcResultado(proc) {
     margem_pct:    margem,
     imp_venda:     { icms: totIcmsEf, ipi: totIpiV, pis: totPisV, cofins: totCofV, cbs: totCBSv,
                      csll: totCSLL, ir: totIR, ir_adicional: totIRAdic, comissao: totCom },
+    // Reforma: créditos de CBS sobre serviços nacionais e comissão (já incluídos em lucro_brl).
+    cred_cbs_serv:     totCredCBSserv,
+    cred_cbs_comissao: totCredCBScom,
     itens_resultado: rItens
   };
 }
