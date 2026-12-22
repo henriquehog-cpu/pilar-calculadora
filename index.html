@@ -960,7 +960,12 @@ function renderSimList() {
   if (barra) barra.style.display = todas.length ? '' : 'none';
   if (!todas.length) { el.innerHTML = '<p style="color:#888;font-size:13px">Nenhuma simulação salva.</p>'; return; }
 
-  const sims = _simFiltrar(todas);
+  const sims = _simFiltrar(todas)
+    .slice()
+    .sort((a, b) => {   // mais RECENTE no topo (por ts; desempate pelo id)
+      const ta = new Date(a.ts).getTime() || 0, tb = new Date(b.ts).getTime() || 0;
+      return tb - ta || (Number(b.id) || 0) - (Number(a.id) || 0);
+    });
   setEl('sim-contador', `${sims.length} de ${todas.length} simulaç${todas.length === 1 ? 'ão' : 'ões'}`);
   if (!sims.length) {
     el.innerHTML = '<p style="color:#888;font-size:13px">Nenhuma simulação encontrada para o filtro.</p>';
