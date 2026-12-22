@@ -4354,17 +4354,18 @@ function diProcessarExcel(input) {
     }
 
     const banco = JSON.parse(localStorage.getItem('pilar_descricoes_di') || '{}');
-    let importadas = 0, jaExistiam = 0;
+    let importadas = 0, atualizadas = 0, iguais = 0;
     for (let i = headerRow + 1; i < rows.length; i++) {
       const row    = rows[i] || [];
       const codigo = String(row[codigoCol] || '').trim();
       const descDI = String(row[diCol]     || '').trim();
       if (!codigo || !descDI) continue;
-      if (banco[codigo] !== undefined) { jaExistiam++; }
-      else { banco[codigo] = descDI; importadas++; }
+      if (banco[codigo] === undefined)      { banco[codigo] = descDI; importadas++; }  // novo
+      else if (banco[codigo] !== descDI)    { banco[codigo] = descDI; atualizadas++; } // ATUALIZA o existente
+      else                                   { iguais++; }                              // já igual
     }
     localStorage.setItem('pilar_descricoes_di', JSON.stringify(banco));
-    toast(`✓ ${importadas} descrição${importadas !== 1 ? 'ões' : ''} importada${importadas !== 1 ? 's' : ''}, ${jaExistiam} já existiam`);
+    toast(`✓ ${importadas} nova(s), ${atualizadas} atualizada(s), ${iguais} sem mudança`);
     renderBancoTabela();
   };
   reader.readAsArrayBuffer(file);
