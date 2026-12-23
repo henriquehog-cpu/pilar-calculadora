@@ -1817,7 +1817,7 @@ function npAddItem() {
 // ── Modal Novo Produto ─────────────────────────────────────────────────────
 const NPM_FAMILIAS = [
   'BLKT','MICL','MICE','VOIL','COBT','CBLT','COLC','RODP','ESCO',
-  'SHER','FLFL','TAPT','ALMO','TOAL','TAPE','STOR','CORT'
+  'SHER','FLFL','FLFQ','TAPT','ALMO','TOAL','TAPE','STOR','CORT'
 ];
 
 // Linha/tipo de produto por família (4 primeiras letras do código). Usado no header da seção 3 do
@@ -1825,7 +1825,7 @@ const NPM_FAMILIAS = [
 const LINHA_FAMILIA = {
   BLKT:'Blackout', MICL:'Microfibra Lisa', MICE:'Microfibra Estampada', VOIL:'Voil',
   COBT:'Cobre leito', CBLT:'Cobre leito', COLC:'Colcha', RODP:'Rodapé',
-  ESCO:'Escora', SHER:'Sherpa', FLFL:'Flannel Fleece', TAPT:'Tapete', TAPE:'Tapete',
+  ESCO:'Escora', SHER:'Sherpa', FLFL:'Flannel Fleece', FLFQ:'Flannel Fleece', TAPT:'Tapete', TAPE:'Tapete',
   ALMO:'Almofada', TOAL:'Toalha', CORT:'Cortina', STOR:'Cortina'
 };
 function linhaDeCodigo(cod) { return LINHA_FAMILIA[String(cod || '').toUpperCase().slice(0, 4)] || ''; }
@@ -1874,12 +1874,15 @@ function linhaProduto(proc) {
 }
 
 function npmFamiliasDosCatalogo() {
-  const prods = JSON.parse(localStorage.getItem('pilar_catalogo_omie') || '[]');
   const set = new Set(NPM_FAMILIAS);
-  prods.forEach(p => {
-    const pref = (p.codigo || '').slice(0, 4).toUpperCase();
-    if (/^[A-Z]{4}$/.test(pref)) set.add(pref);
-  });
+  const add = cod => { const p = (cod || '').slice(0, 4).toUpperCase(); if (/^[A-Z]{4}$/.test(p)) set.add(p); };
+  // 1) Catálogo Omie  2) genéricos (se tiverem código)  3) famílias JÁ USADAS em qualquer
+  // processo salvo — assim, ao cadastrar/usar uma família nova num processo, ela "sobe"
+  // sozinha no dropdown dos próximos itens, sem precisar hardcode.
+  const ls = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
+  ls('pilar_catalogo_omie').forEach(p => add(p.codigo));
+  ls('pilar_produtos_genericos').forEach(p => add(p.codigo));
+  ls('pilar_processos').forEach(proc => (proc.itens || []).forEach(it => add(it.codigo)));
   return [...set].sort();
 }
 

@@ -239,6 +239,13 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
   atualizado por `npAtualizarLinha` em `npRecalcular`; some quando há override manual) e numa coluna
   **"Produto"** no pipeline do Dashboard (após Cliente) + no Excel/PDF. Nada detectado → vazio/"—".
   `produto_manual` é persistido em `dados_gerais` por `npBuildProcessoAtual` e `npSalvar`.
+- **Dropdown de FAMÍLIA do item novo (`npmFamiliasDosCatalogo`, dez/2026):** lista = `NPM_FAMILIAS`
+  (fixa) ∪ prefixos de 4 letras dos códigos do **Catálogo Omie**, dos **genéricos** E das famílias
+  **já usadas em qualquer processo salvo** (`pilar_processos`). Assim, ao cadastrar/usar uma família
+  nova num processo, ela "sobe" sozinha no dropdown dos próximos itens — sem hardcode. `NPM_FAMILIAS`
+  e `LINHA_FAMILIA` só guardam as famílias canônicas (ex.: FLFQ = Flannel Fleece). Família sem produto
+  no catálogo aparece no dropdown, mas não auto-preenche NCM/alíquotas (sem fonte) — daí "NCM sem
+  alíquotas" até cadastrar um produto dela no Catálogo Omie.
 - **Dashboard** (`renderDashboard`) — visão geral, alertas, atalhos. O card "Processos Ativos —
   Pipeline" tem botões **Excel** e **PDF** (dez/2026): `dashPipelineExport()` monta os dados em texto
   dos processos ATIVOS (Processo, Cliente, Produto, Embarque, Chegada Porto, Chegada Cliente — datas BR),
