@@ -48,7 +48,10 @@ const Calc = (() => {
       custos,         // { siscomex, despachante, agente, armazenagem, capatazia, oplog, frodRodov }
       regime = 'real',// 'real' (default histórico) | 'presumido'
       reforma = false,// false (Atual 2026) | true (Reforma 2027 CBS/IBS). Espelha index.html.
-      cbs = 0.12      // alíquota CBS (fração) quando reforma=true
+      cbs = 0.12,     // alíquota CBS (fração) quando reforma=true
+      cobreCambio = true // true = importação normal (FOB é desembolso, entra no custo).
+                      // false = remessa gratuita (FOC): FOB sai do custo, mas CONTINUA na
+                      // base dos impostos. Espelha index.html.
     } = ctx;
 
     // Normalizador: se faltam alíquotas (ou ii=0), usa os campos planos do item
@@ -146,8 +149,10 @@ const Calc = (() => {
       ? credCBS
       : ((regime === 'presumido') ? 0 : (credIPI + credPIS + credCOFINS));
 
-    // Custo final de importação (col45 da planilha)
-    const custoImpTotal = custoProcesso - credTotal;
+    // Custo final de importação (col45 da planilha). FOC (cobreCambio=false): o FOB NÃO foi
+    // desembolsado → sai do custo (mas continua na base dos impostos, já calculados acima).
+    const fobRS = fobItem * taxaCalc;
+    const custoImpTotal = custoProcesso - credTotal - (cobreCambio ? 0 : fobRS);
     const custoImpUnit  = custoImpTotal / qtd;
 
     // Alíquota de PIS/COFINS de VENDA segue o REGIME (correção dez/2026):

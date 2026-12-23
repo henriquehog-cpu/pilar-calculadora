@@ -1457,6 +1457,7 @@ function renderNovoProcesso(proc, seed) {
   const _reformaProc = (g.reforma === 'reforma') ? 'reforma' : 'atual';
   const _cbsProc     = (g.cbs_pct != null ? Number(g.cbs_pct) * 100 : 12);
   const _produtoManual = g.produto_manual || '';  // override manual do produto (vazio = auto pela descrição)
+  const _cobreProc = g.cobre_cambio !== false;     // cobertura cambial (default true; false = FOC)
   _npNfSeq   = (base?.notasFiscais || []).length; // ids das linhas novas começam após as existentes
   const inco = g.incoterm || 'FOB';
   const titulo    = proc ? 'Editar Processo' : 'Novo Processo';
@@ -1534,6 +1535,13 @@ function renderNovoProcesso(proc, seed) {
               <label>Alíquota CBS (%)</label>
               <input type="number" id="np-cbs" value="${_cbsProc}" step="0.1" min="0" max="100" oninput="npRecalcular()">
               <span class="note" style="font-size:11px;color:var(--cinza-med)">Importação (base CIF+II) e venda. Crédito sempre (não-cumulativo).</span>
+            </div>
+            <div class="field" style="margin-top:8px"><label>Cobertura cambial</label>
+              <select id="np-cobre-cambio" onchange="npRecalcular()">
+                <option value="sim"${_cobreProc ? ' selected' : ''}>Cobre câmbio (importação normal)</option>
+                <option value="nao"${!_cobreProc ? ' selected' : ''}>Não cobre câmbio (FOC / remessa gratuita)</option>
+              </select>
+              <span class="note" style="font-size:11px;color:var(--cinza-med)">FOC: o FOB sai do custo (não foi pago), mas continua na base dos impostos; e não entra no pagamento ao fornecedor.</span>
             </div>
           </div>
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--cinza-light)">
@@ -2423,7 +2431,8 @@ function npSalvar() {
       regime:               (val('np-regime') === 'real') ? 'real' : 'presumido',
       reforma:              (val('np-reforma') === 'reforma') ? 'reforma' : 'atual',
       cbs_pct:              (parseFloat(val('np-cbs')) || 12) / 100,
-      produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim()
+      produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim(),
+      cobre_cambio:         (val('np-cobre-cambio') !== 'nao')
     },
     cambios: {
       di:      { taxa: parseFloat(val('np-cambio-di'))      || 0 },
@@ -2933,7 +2942,8 @@ function npBuildProcessoAtual() {
       regime:               (val('np-regime') === 'real') ? 'real' : 'presumido',
       reforma:              (val('np-reforma') === 'reforma') ? 'reforma' : 'atual',
       cbs_pct:              (parseFloat(val('np-cbs')) || 12) / 100,
-      produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim()
+      produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim(),
+      cobre_cambio:         (val('np-cobre-cambio') !== 'nao')
     },
     cambios: {
       di:      { taxa: parseFloat(val('np-cambio-di'))      || 0 },
@@ -3571,6 +3581,8 @@ function fcRenderConsolidado() {
 // Pura: usada pela seção 5 (fcFobTotal) e pela aba Câmbio › Em Aberto.
 function _fobTotalProc(proc) {
   if (!proc) return 0;
+  // FOC (não cobre câmbio): o FOB não é desembolsado ao fornecedor → 0 para câmbio/pagamento.
+  if (proc.dados_gerais?.cobre_cambio === false) return 0;
   if (proc.resultado?.fob_total_usd) return proc.resultado.fob_total_usd;
   return (proc.itens||[]).reduce((s,it) => s+(it.quantidade||0)*(it.fob_unit_usd||0), 0);
 }

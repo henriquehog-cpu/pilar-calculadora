@@ -773,7 +773,17 @@ linha **"Mercadoria sem desembolso (remessa gratuita)"** deduz `fobRS` → recon
 o título ganha "· Remessa gratuita (FOC)". `calcItem` devolve `fobRS`; `calcAll` acumula `t.fobRS` e
 `t.cobreCambio`. Persistido em `getSimState().cobre_cambio` (sim legada → `'cobre'`, diff zero).
 Validado jsdom: cobre = diff zero vs HEAD; não cobre mantém os impostos e reduz o custo exatamente
-pelo FOB em R$. **Só na Calculadora** (não no Painel por enquanto).
+pelo FOB em R$.
+
+**Cobertura cambial — Processos (painel, dez/2026):** mesma regra, agora no processo.
+`dados_gerais.cobre_cambio` (bool; legado/ausente → `true`), select **`#np-cobre-cambio`** em Dados
+Gerais, persistido por `npBuildProcessoAtual` e `npSalvar`. `calc.js/calcItem` recebe `ctx.cobreCambio`
+(default `true`) e faz `custoImpTotal = custoProcesso − credTotal − (cobreCambio?0:fobRS)` — FOB sai do
+custo mas continua na base dos impostos (II/CBS-imp inalterados). `npCalcResultado` lê
+`proc.dados_gerais.cobre_cambio !== false` e passa no ctx. **Pagamento ao fornecedor:** `_fobTotalProc`
+retorna **0** quando FOC — então o FOB não entra como parcela a pagar (câmbio em aberto / pagamentos),
+só o que de fato será desembolsado. Validado: FOC reduz o custo exatamente pelo FOB e mantém os
+impostos iguais.
 
 **Modelo tributário no Painel (etapa 2, dez/2026) — `calc.js` + `calc-processo.js` + `painel.html`:**
 espelha a Calculadora. No editor de processo há o select `#np-reforma` (Atual 2026 | Reforma 2027)
