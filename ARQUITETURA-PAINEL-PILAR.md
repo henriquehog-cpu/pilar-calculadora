@@ -246,6 +246,12 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
   e `LINHA_FAMILIA` só guardam as famílias canônicas (ex.: FLFQ = Flannel Fleece). Família sem produto
   no catálogo aparece no dropdown, mas não auto-preenche NCM/alíquotas (sem fonte) — daí "NCM sem
   alíquotas" até cadastrar um produto dela no Catálogo Omie.
+- **Tabela de itens — seção 3 (dez/2026):** rodapé (`npAtualizarRodape`) mostra **Total de Qtd
+  agrupado por unidade** (KG · M · PC…, pois não se somam) **e** Total FOB USD. Cada linha tem
+  **Duplicar** (`npDuplicarItem`, ícone ⧉): clona o item herdando a estrutura do código
+  (FAMILIA.LARGURA.GSM), gera o **próximo sequencial** (varre `_itens` + Catálogo Omie), limpa
+  cor/estampa e insere logo abaixo — ágil p/ variações de cor. Ao trocar p/ família sem produto no
+  catálogo, `npmAtualizar` **limpa** Tipo/Matéria-prima não editados (não herda da família anterior).
 - **Dashboard** (`renderDashboard`) — visão geral, alertas, atalhos. O card "Processos Ativos —
   Pipeline" tem botões **Excel** e **PDF** (dez/2026): `dashPipelineExport()` monta os dados em texto
   dos processos ATIVOS (Processo, Cliente, Produto, Embarque, Chegada Porto, Chegada Cliente — datas BR),
