@@ -32,9 +32,9 @@ function npCalcResultado(proc) {
   const regime      = proc.dados_gerais?.regime === 'presumido' ? 'presumido' : 'real';
   // Modelo tributário: 'reforma' (2027, CBS/IBS) | qualquer outro = 'atual' (2026). Espelha a
   // calculadora (index.html). Processo legado sem o campo → atual (diff zero). CBS: alíquota do
-  // processo (dados_gerais.cbs_pct ou custos_defaults.cbs_pct), fração; default 0,12.
+  // processo (dados_gerais.cbs_pct ou custos_defaults.cbs_pct), fração; default 0,105 (10,5%).
   const reforma     = proc.dados_gerais?.reforma === 'reforma';
-  const cbs         = Number(proc.dados_gerais?.cbs_pct ?? proc.custos_defaults?.cbs_pct ?? 0.12) || 0.12;
+  const cbs         = Number(proc.dados_gerais?.cbs_pct ?? proc.custos_defaults?.cbs_pct ?? 0.105) || 0.105;
   // Cobertura cambial: true = importação normal (FOB entra no custo). false = remessa gratuita
   // (FOC): FOB sai do custo, mas continua na base dos impostos. Legado sem o campo → true.
   const cobreCambio = proc.dados_gerais?.cobre_cambio !== false;

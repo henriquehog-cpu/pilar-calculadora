@@ -1455,7 +1455,7 @@ function renderNovoProcesso(proc, seed) {
   // Modelo tributário (Atual 2026 | Reforma 2027 CBS/IBS) — espelha a calculadora. Legado/novo
   // sem o campo → 'atual' (diff zero). CBS: alíquota do processo (fração), default 12%.
   const _reformaProc = (g.reforma === 'reforma') ? 'reforma' : 'atual';
-  const _cbsProc     = (g.cbs_pct != null ? Number(g.cbs_pct) * 100 : 12);
+  const _cbsProc     = (g.cbs_pct != null ? Number(g.cbs_pct) * 100 : 10.5);
   const _produtoManual = g.produto_manual || '';  // override manual do produto (vazio = auto pela descrição)
   const _cobreProc = g.cobre_cambio !== false;     // cobertura cambial (default true; false = FOC)
   _npNfSeq   = (base?.notasFiscais || []).length; // ids das linhas novas começam após as existentes
@@ -2430,7 +2430,7 @@ function npSalvar() {
       aliq_interna_destino: parseFloat(val('np-aliq-interna')) || 18,
       regime:               (val('np-regime') === 'real') ? 'real' : 'presumido',
       reforma:              (val('np-reforma') === 'reforma') ? 'reforma' : 'atual',
-      cbs_pct:              (parseFloat(val('np-cbs')) || 12) / 100,
+      cbs_pct:              (parseFloat(val('np-cbs')) || 10.5) / 100,
       produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim(),
       cobre_cambio:         (val('np-cobre-cambio') !== 'nao')
     },
@@ -2941,7 +2941,7 @@ function npBuildProcessoAtual() {
       aliq_interna_destino: parseFloat(val('np-aliq-interna')) || 18,
       regime:               (val('np-regime') === 'real') ? 'real' : 'presumido',
       reforma:              (val('np-reforma') === 'reforma') ? 'reforma' : 'atual',
-      cbs_pct:              (parseFloat(val('np-cbs')) || 12) / 100,
+      cbs_pct:              (parseFloat(val('np-cbs')) || 10.5) / 100,
       produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim(),
       cobre_cambio:         (val('np-cobre-cambio') !== 'nao')
     },

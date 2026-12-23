@@ -48,7 +48,7 @@ const Calc = (() => {
       custos,         // { siscomex, despachante, agente, armazenagem, capatazia, oplog, frodRodov }
       regime = 'real',// 'real' (default histórico) | 'presumido'
       reforma = false,// false (Atual 2026) | true (Reforma 2027 CBS/IBS). Espelha index.html.
-      cbs = 0.12,     // alíquota CBS (fração) quando reforma=true
+      cbs = 0.105,    // alíquota CBS (fração) quando reforma=true — default 10,5%
       cobreCambio = true // true = importação normal (FOB é desembolso, entra no custo).
                       // false = remessa gratuita (FOC): FOB sai do custo, mas CONTINUA na
                       // base dos impostos. Espelha index.html.

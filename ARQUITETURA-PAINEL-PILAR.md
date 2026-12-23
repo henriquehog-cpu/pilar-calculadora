@@ -725,7 +725,7 @@ peso libera a trava; descasamento alerta).
 
 **Modelo tributário (Atual 2026 | Reforma 2027 — CBS/IBS) — Calculadora (`index.html`, dez/2026):**
 select `#reforma` (`'atual'` padrão | `'reforma'`) no card "Informações do Processo", após o Regime,
-lido por `getReforma()` (`=== 'reforma'`). Campo `#cbs_pct` (default **12%**, editável, oculto em
+lido por `getReforma()` (`=== 'reforma'`). Campo `#cbs_pct` (default **10,5%**, editável, oculto em
 `#cbs_wrap` quando atual; `getCbs()` → fração) alimenta a CBS. `onReformaChange()` mostra/oculta o
 campo e recalcula. **`'atual'` = motor idêntico ao anterior (diff zero, validado em jsdom contra
 HEAD: FOB/CIF/impostos/custo/venda/lucro/margem e o texto do Resumo Fiscal batem).** Em `'reforma'`,
@@ -793,7 +793,7 @@ Persistem em `dados_gerais.reforma` (`'atual'|'reforma'`) e `dados_gerais.cbs_pc
 ctx e aplica a mesma régua da calculadora (PIS/COFINS-imp → CBS base CIF+II; IPI → 0; IBS 0,1%
 informativo; crédito CBS SEMPRE — Real e Presumido; venda PIS/COFINS → CBS). `npCalcResultado`
 (calc-processo.js) lê `reforma` de `dados_gerais.reforma` e `cbs` de `dados_gerais.cbs_pct` ??
-`custos_defaults.cbs_pct` ?? 0,12, repassa no ctx, agrega `imp_imp.cbs/ibs` e `imp_venda.cbs`, e
+`custos_defaults.cbs_pct` ?? 0,105, repassa no ctx, agrega `imp_imp.cbs/ibs` e `imp_venda.cbs`, e
 expõe `res.reforma`/`res.cbs`. `impostosPosVenda`: no reforma a linha líquida é **CBS = CBS venda −
 crédito CBS importação** (PIS/COFINS/IPI somem). `npRenderResumoFiscal` troca IPI/PIS/COFINS por
 CBS + IBS(informativo) e "Crédito CBS", e marca "· Reforma 2027". Validado (node): reforma **off** =
