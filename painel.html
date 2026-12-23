@@ -1996,15 +1996,20 @@ function npmAtualizar() {
     if (familia !== prev && familiaVal !== 'OUTR') {
       if (elFamilia) elFamilia.dataset.familiaAnterior = familia;
       const info = npmInferirDaFamilia(familia);
+      const elTipo = document.getElementById('npm-tipo');
+      const elMp   = document.getElementById('npm-mp');
+      const elTam  = document.getElementById('npm-tamanho');
+      const elGsm  = document.getElementById('npm-gsm');
       if (info) {
-        const elTipo = document.getElementById('npm-tipo');
-        const elMp   = document.getElementById('npm-mp');
-        const elTam  = document.getElementById('npm-tamanho');
-        const elGsm  = document.getElementById('npm-gsm');
         if (elTipo && !elTipo.dataset.edited && info.tipo)    elTipo.value   = info.tipo;
         if (elMp   && !elMp.dataset.edited   && info.mp)      elMp.value     = info.mp;
         if (elTam  && !elTam.dataset.edited   && info.largura) elTam.value   = info.largura;
         if (elGsm  && !elGsm.dataset.edited   && info.gsm)    elGsm.value   = info.gsm;
+      } else {
+        // Família SEM produto no catálogo (ex.: família nova): NÃO herdar a descrição/MP da
+        // família anterior — limpa os campos auto-preenchíveis que o usuário não editou.
+        if (elTipo && !elTipo.dataset.edited) elTipo.value = '';
+        if (elMp   && !elMp.dataset.edited)   elMp.value   = '';
       }
     }
   }
