@@ -269,6 +269,11 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
     Consumida pelos 3 pontos: Proposta (`propSelecionarProcesso`), Pedido de
     Embarque (`peCompute`) e Fluxo de Caixa (`fcNfTotalUSD`) — documento e tela
     nunca divergem, inclusive em processo manual (PV derivado de FOB+margem).
+    **`rdBuildProcParaCalc` copia `dados_gerais` (regime, reforma, cbs_pct,
+    cobre_cambio/FOC, cliente_sem_ie, aliq_interna_destino)** — correção dez/2026:
+    sem isso, o PV desses 3 documentos caía nos defaults (regime real, ATUAL, cobre
+    câmbio) e ignorava reforma/CBS/FOC, fazendo o Pedido de Embarque sair com a NF
+    cheia (ex.: R$ 100.150) em vez do FOC (R$ 59.643). Validado nos dois cenários.
     Só o PV resultante entra nos documentos — FOB/custo/margem continuam fora.
   - **Tabela de itens do Pedido de Embarque** (`peDocHTML`/`peLinhasHTML`, 7 colunas):
     `Descrição | Qtd Embarcada | Un | Preço Unit USD | Preço Unit R$ | Total USD | Total R$`.

@@ -4580,6 +4580,11 @@ function rdBuildProcParaCalc(proc) {
   const cd  = proc.custos_defaults || {};
   const pick = (a, b, c) => (a != null ? a : (b != null ? b : c));
   return {
+    // dados_gerais É OBRIGATÓRIO: carrega regime, reforma, cbs_pct, cobre_cambio (FOC),
+    // cliente_sem_ie e aliq_interna_destino para o npCalcResultado. Sem ele, o cálculo
+    // de PV de Pedido de Embarque / Proposta / Fluxo de Caixa caía nos defaults
+    // (regime real, ATUAL, cobre câmbio) e ignorava reforma/CBS/FOC — NF saía cheia.
+    dados_gerais: proc.dados_gerais || {},
     cambios: proc.cambios || {},
     frete: {
       valor_usd:     proc.frete?.valor_usd  || 0,
