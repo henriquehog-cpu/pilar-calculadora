@@ -38,6 +38,9 @@ function npCalcResultado(proc) {
   // Cobertura cambial: true = importação normal (FOB entra no custo). false = remessa gratuita
   // (FOC): FOB sai do custo, mas continua na base dos impostos. Legado sem o campo → true.
   const cobreCambio = proc.dados_gerais?.cobre_cambio !== false;
+  // Frete PREPAID: pago na origem pelo exportador → sai do custo, mas continua na base dos
+  // impostos (espelho do FOC, só que no frete). Legado sem o campo → false (frete é da PILAR).
+  const fretePrepaid = proc.dados_gerais?.frete_prepaid === true;
   const freteUSD    = proc.frete?.valor_usd  || 0;
   const containers  = proc.frete?.containers || 1;
   const freteProcUSD = freteUSD * containers; // frete total do processo = por-container × nº containers (= calculadora)
@@ -58,7 +61,7 @@ function npCalcResultado(proc) {
     const ctx  = {
       fobTotalUSD,
       freteUSD:    freteProcUSD * prop,     // frete (por-container × containers) rateado por FOB do item
-      taxaCalc, taxaCliente, comissaoPct, regime, reforma, cbs, cobreCambio,
+      taxaCalc, taxaCliente, comissaoPct, regime, reforma, cbs, cobreCambio, fretePrepaid,
       custos: {
         siscomex:    d.siscomex    || 192.79, // calc.js já rateia internamente por prop
         despachante: d.despachante || 2500,   // idem

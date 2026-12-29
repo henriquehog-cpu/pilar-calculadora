@@ -1463,6 +1463,7 @@ function renderNovoProcesso(proc, seed) {
   const _cbsProc     = (g.cbs_pct != null ? Number(g.cbs_pct) * 100 : 10.5);
   const _produtoManual = g.produto_manual || '';  // override manual do produto (vazio = auto pela descrição)
   const _cobreProc = g.cobre_cambio !== false;     // cobertura cambial (default true; false = FOC)
+  const _fretePrepaidProc = g.frete_prepaid === true;  // frete prepaid (default false; true = pago na origem)
   const _rebDias   = (g.receb_dias_apos_atracacao != null) ? g.receb_dias_apos_atracacao : ''; // recebimento: dias após atracação
   _npNfSeq   = (base?.notasFiscais || []).length; // ids das linhas novas começam após as existentes
   const inco = g.incoterm || 'FOB';
@@ -1548,6 +1549,13 @@ function renderNovoProcesso(proc, seed) {
                 <option value="nao"${!_cobreProc ? ' selected' : ''}>Não cobre câmbio (FOC / remessa gratuita)</option>
               </select>
               <span class="note" style="font-size:11px;color:var(--cinza-med)">FOC: o FOB sai do custo (não foi pago), mas continua na base dos impostos; e não entra no pagamento ao fornecedor.</span>
+            </div>
+            <div class="field" style="margin-top:8px"><label>Frete internacional</label>
+              <select id="np-frete-prepaid" onchange="npRecalcular()">
+                <option value="nao"${!_fretePrepaidProc ? ' selected' : ''}>Pago pela PILAR (entra no custo)</option>
+                <option value="sim"${_fretePrepaidProc ? ' selected' : ''}>Prepaid — pago na origem (fora do custo)</option>
+              </select>
+              <span class="note" style="font-size:11px;color:var(--cinza-med)">Prepaid: o frete foi pago na origem pelo exportador → sai do custo da PILAR, mas CONTINUA na base dos impostos (CIF/valor aduaneiro). Mesmo tratamento do FOC, só que no frete.</span>
             </div>
             <div class="field" style="margin-top:8px"><label>Recebimento — dias após atracação</label>
               <input type="number" id="np-receb-dias" value="${_rebDias}" step="1" min="0" placeholder="ex.: 30" onchange="npReceberDiasChange()">
@@ -2482,6 +2490,7 @@ function npSalvar() {
       cbs_pct:              (parseFloat(val('np-cbs')) || 10.5) / 100,
       produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim(),
       cobre_cambio:         (val('np-cobre-cambio') !== 'nao'),
+      frete_prepaid:        (val('np-frete-prepaid') === 'sim'),
       receb_dias_apos_atracacao: parseInt(val('np-receb-dias'), 10) || 0
     },
     cambios: {
@@ -3008,6 +3017,7 @@ function npBuildProcessoAtual() {
       cbs_pct:              (parseFloat(val('np-cbs')) || 10.5) / 100,
       produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim(),
       cobre_cambio:         (val('np-cobre-cambio') !== 'nao'),
+      frete_prepaid:        (val('np-frete-prepaid') === 'sim'),
       receb_dias_apos_atracacao: parseInt(val('np-receb-dias'), 10) || 0
     },
     cambios: {

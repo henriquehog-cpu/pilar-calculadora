@@ -851,6 +851,20 @@ retorna **0** quando FOC — então o FOB não entra como parcela a pagar (câmb
 só o que de fato será desembolsado. Validado: FOC reduz o custo exatamente pelo FOB e mantém os
 impostos iguais.
 
+**Frete internacional PREPAID (dez/2026) — espelho do FOC, só que no frete.** Quando o frete é
+**pago na origem pelo exportador** (AWB "FREIGHT PREPAID"), ele **sai do custo da PILAR mas CONTINUA na
+base dos impostos** (CIF/valor aduaneiro — II/ICMS/CBS-imp são pagos no desembaraço sobre o frete).
+Motor: `calc.js/calcItem` recebe `ctx.fretePrepaid` (default `false`) e faz
+`custoImpTotal = custoProcesso − credTotal − (cobreCambio?0:fobRS) − (fretePrepaid?freteItemRS:0)`.
+`calc-processo.js` lê `proc.dados_gerais.frete_prepaid === true` e passa no ctx. **Painel:** select
+`#np-frete-prepaid` (Pago pela PILAR | Prepaid) em Dados Gerais, persistido por `npBuildProcessoAtual` e
+`npSalvar` (`frete_prepaid`). **Calculadora (`index.html`):** select `#frete_prepaid`, `getFretePrepaid()`,
+dedução no `custoImpTotal`, acumula `t.freteRS`/`t.fretePrepaid`, e o Resumo Fiscal mostra a linha
+**"Frete sem desembolso (prepaid na origem)"** (`− freteDed`); persistido em `getSimState().frete_prepaid`
+(legada → `'nao'`, diff zero). Validado: prepaid reduz o custo exatamente pelo frete R$ e mantém CIF/II/CBS
+iguais. FOC e prepaid são **independentes** e combináveis (cliente que é exportador: FOB + frete ambos na
+origem → só impostos + serviços entram no custo).
+
 **Modelo tributário no Painel (etapa 2, dez/2026) — `calc.js` + `calc-processo.js` + `painel.html`:**
 espelha a Calculadora. No editor de processo há o select `#np-reforma` (Atual 2026 | Reforma 2027)
 e, quando reforma, o campo `#np-cbs` (alíquota CBS %, default 12; `npReformaToggle` mostra/oculta).

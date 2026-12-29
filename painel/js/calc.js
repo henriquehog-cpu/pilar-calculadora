@@ -49,9 +49,12 @@ const Calc = (() => {
       regime = 'real',// 'real' (default histórico) | 'presumido'
       reforma = false,// false (Atual 2026) | true (Reforma 2027 CBS/IBS). Espelha index.html.
       cbs = 0.105,    // alíquota CBS (fração) quando reforma=true — default 10,5%
-      cobreCambio = true // true = importação normal (FOB é desembolso, entra no custo).
+      cobreCambio = true,// true = importação normal (FOB é desembolso, entra no custo).
                       // false = remessa gratuita (FOC): FOB sai do custo, mas CONTINUA na
                       // base dos impostos. Espelha index.html.
+      fretePrepaid = false // false = frete pago pela PILAR (entra no custo, padrão).
+                      // true = frete PREPAID (pago na origem pelo exportador): sai do custo,
+                      // mas CONTINUA na base dos impostos (CIF/valor aduaneiro). Espelho do FOC.
     } = ctx;
 
     // Normalizador: se faltam alíquotas (ou ii=0), usa os campos planos do item
@@ -151,8 +154,12 @@ const Calc = (() => {
 
     // Custo final de importação (col45 da planilha). FOC (cobreCambio=false): o FOB NÃO foi
     // desembolsado → sai do custo (mas continua na base dos impostos, já calculados acima).
+    // Frete PREPAID (fretePrepaid=true): o frete internacional foi pago na origem pelo
+    // exportador → sai do custo, mas CONTINUA na base dos impostos (idem FOC, só que no frete).
     const fobRS = fobItem * taxaCalc;
-    const custoImpTotal = custoProcesso - credTotal - (cobreCambio ? 0 : fobRS);
+    const custoImpTotal = custoProcesso - credTotal
+      - (cobreCambio ? 0 : fobRS)
+      - (fretePrepaid ? freteItemRS : 0);
     const custoImpUnit  = custoImpTotal / qtd;
 
     // Alíquota de PIS/COFINS de VENDA segue o REGIME (correção dez/2026):

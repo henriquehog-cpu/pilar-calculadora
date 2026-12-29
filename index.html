@@ -321,6 +321,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
         <span class="note" id="cobre_cambio_note">FOC: o FOB não é custo (não foi pago), mas continua na base dos impostos</span>
       </div>
       <div class="field">
+        <label>Frete internacional</label>
+        <select id="frete_prepaid" onchange="calcAll()">
+          <option value="nao">Pago pela PILAR (entra no custo)</option>
+          <option value="sim">Prepaid — pago na origem (fora do custo)</option>
+        </select>
+        <span class="note">Prepaid: o frete foi pago na origem pelo exportador → sai do custo, mas continua na base dos impostos (CIF). Igual ao FOC, só que no frete.</span>
+      </div>
+      <div class="field">
         <label>Tipo de venda</label>
         <select id="tipo_venda" onchange="calcAll()">
           <option value="interestadual">Interestadual</option>
@@ -688,6 +696,7 @@ function getSimState() {
     reforma:       getReforma() ? 'reforma' : 'atual',
     cbs_pct:       n('cbs_pct'),
     cobre_cambio:  getCobreCambio() ? 'cobre' : 'nao',
+    frete_prepaid: getFretePrepaid() ? 'sim' : 'nao',
     tipo_venda:    getTipoVenda(),
     modal:         getModal(),
     c_siscomex:    n('c_siscomex'),
@@ -740,6 +749,8 @@ function applySimState(state) {
   set('cbs_pct',        state.cbs_pct != null && state.cbs_pct !== '' ? state.cbs_pct : 10.5);
   // Cobertura cambial: sim legada (sem o campo) → 'cobre' (normal, diff zero).
   set('cobre_cambio',   state.cobre_cambio === 'nao' ? 'nao' : 'cobre');
+  // Frete prepaid: legada (sem o campo) → 'nao' (frete é da PILAR, diff zero).
+  set('frete_prepaid',  state.frete_prepaid === 'sim' ? 'sim' : 'nao');
   { const _w = document.getElementById('cbs_wrap'); if (_w) _w.style.display = getReforma() ? '' : 'none'; }
   // Tipo de venda: sim legada (sem o campo) → 'interestadual' (comportamento anterior, diff zero).
   set('tipo_venda',     state.tipo_venda === 'interna' ? 'interna' : 'interestadual');
@@ -1128,6 +1139,9 @@ function getReforma() { return document.getElementById('reforma')?.value === 're
 // false = remessa gratuita (FOC): o FOB NÃO é custo (não foi pago), mas CONTINUA na base dos
 // impostos (II/IPI/PIS/COFINS/ICMS/CBS sobre o CIF cheio). Só muda o custo/PV, não os impostos.
 function getCobreCambio() { return document.getElementById('cobre_cambio')?.value !== 'nao'; }
+// Frete internacional PREPAID (pago na origem pelo exportador): true = sai do custo, mas
+// CONTINUA na base dos impostos (CIF). Espelho do FOC, só que no frete. Default false.
+function getFretePrepaid() { return document.getElementById('frete_prepaid')?.value === 'sim'; }
 function getCbs()     { return (parseFloat(document.getElementById('cbs_pct')?.value) || 10.5) / 100; }
 function onReformaChange() {
   const on = getReforma();
@@ -1381,10 +1395,15 @@ function calcItem(id, fobTotalProcesso, freteTotalUSD, dolar, comissaoPct, regim
   // entrou na base de II/IPI/PIS/COFINS/ICMS/CBS acima, que ficam inalterados). fobRS = FOB em R$.
   const cobreCambio = getCobreCambio();
   const fobRS = fobItem * dolar;
+  // Frete PREPAID: pago na origem pelo exportador → sai do custo, mas CONTINUA na base dos
+  // impostos (idem FOC, só que no frete). freteRS = frete R$ deste item.
+  const fretePrepaid = getFretePrepaid();
 
   // 14-15. Custo Importação Final e Unitário (igual à col45 e col46 da planilha)
   //        oplogItem INCLUIDO (planilha inclui oplog no custo unitário)
-  const custoImpTotal = custoProcesso - credTotal - (cobreCambio ? 0 : fobRS);   // = col45 (−FOB se FOC)
+  const custoImpTotal = custoProcesso - credTotal
+    - (cobreCambio ? 0 : fobRS)
+    - (fretePrepaid ? freteRS : 0);   // = col45 (−FOB se FOC; −frete se prepaid)
   const custoImpUnit  = custoImpTotal / qtd;          // = col46
 
   // Alíquota de PIS/COFINS de VENDA segue o REGIME (correção dez/2026):
@@ -1702,9 +1721,10 @@ function calcAll() {
     despachante:0, agente:0, armazenagem:0, capatazia:0, oplog:0, frod:0,
     icmsEf:0, pisV:0, cofV:0, cbsV:0, csll:0, ir:0, irAdic:0, com:0,
     credCBSserv:0, credCBScom:0,
-    fobRS:0,
+    fobRS:0, freteRS:0,
     reforma: getReforma(),
-    cobreCambio: getCobreCambio()
+    cobreCambio: getCobreCambio(),
+    fretePrepaid: getFretePrepaid()
   };
   const tItens = [];   // importação por item (com NCM) → "Resumo por NCM" da cotação
   const cSisc = n('c_siscomex'), cDesp = n('c_despachante'), cAgen = n('c_agente');
@@ -1735,6 +1755,7 @@ function calcAll() {
                     aliqII: r.aliqII, aliqIPI: r.aliqIPI, aliqPIS: r.aliqPIS, aliqCOF: r.aliqCOF,
                     aliqICMS: r.aliqICMS, aliqCBS: r.aliqCBS });
       t.afrmm       += r.afrmmItem;             // rateio por FOB do AFRMM total (Σ = total; aéreo = 0)
+      t.freteRS     += freteRSi;                // frete R$ do item (p/ dedução quando prepaid)
       t.difFrete    += freteRSi * 0.025;        // 2,5% do frete R$ do item
       t.siscomex    += cSisc * r.prop;          // rateio por FOB
       t.despachante += cDesp * r.prop;          // rateio por FOB
@@ -1836,7 +1857,9 @@ function resumoFiscalCorpo(t, cliente = false) {
   // que está no CIF/base dos impostos) e uma linha deduz o FOB → reconcilia com o Custo Final.
   const foc    = t.cobreCambio === false;
   const fobDed = foc ? (t.fobRS || 0) : 0;
-  const custoBrutoDisp = custoBruto + fobDed;
+  const prepaid  = t.fretePrepaid === true;
+  const freteDed = prepaid ? (t.freteRS || 0) : 0;
+  const custoBrutoDisp = custoBruto + fobDed + freteDed;
 
   const irTotal     = t.ir + t.irAdic;
   const totImpVenda = t.icmsEf + t.pisV + t.cofV + t.cbsV + t.csll + irTotal + t.com;
@@ -1889,6 +1912,7 @@ function resumoFiscalCorpo(t, cliente = false) {
         ${sep}
         ${row('Custo Bruto Total', R(custoBrutoDisp), 'rf-bold')}
         ${foc ? row('Mercadoria sem desembolso (remessa gratuita)', '− ' + R(fobDed), 'rf-credit') : ''}
+        ${prepaid ? row('Frete sem desembolso (prepaid na origem)', '− ' + R(freteDed), 'rf-credit') : ''}
         ${credRows}
         ${sep}
         ${row('Custo Final',       R(t.custoFinal), 'rf-final')}
