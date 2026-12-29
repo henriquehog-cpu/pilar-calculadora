@@ -8,6 +8,7 @@
  *   node tools/omie-sample.js movimentos      # ListarMovimentos     (financas/mf/)
  *   node tools/omie-sample.js clientes        # ListarClientes       (geral/clientes/)
  *   node tools/omie-sample.js projetos        # ListarProjetos       (geral/projetos/)
+ *   node tools/omie-sample.js detalhe <cod>   # ConsultarContaReceber (detalhe c/ baixas)
  *
  * Imprime os primeiros registros (truncado) só pra inspecionar a ESTRUTURA dos campos.
  */
@@ -32,11 +33,13 @@ const RECEITAS = {
                 param: [{ pagina: 1, registros_por_pagina: 3, apenas_importado_api: 'N' }] },
   projetos:   { path: '/api/v1/geral/projetos/',        call: 'ListarProjetos',
                 param: [{ pagina: 1, registros_por_pagina: 5 }] },
+  detalhe:    { path: '/api/v1/financas/contareceber/', call: 'ConsultarContaReceber',
+                param: [{ codigo_lancamento_omie: Number(process.argv[3] || 0) }] },
 };
 
 const which = (process.argv[2] || 'receber').toLowerCase();
 const spec  = RECEITAS[which];
-if (!spec) { console.error('Opção inválida. Use: receber | movimentos | clientes'); process.exit(1); }
+if (!spec) { console.error('Opção inválida. Use: receber | movimentos | clientes | projetos | detalhe <cod>'); process.exit(1); }
 
 const body = JSON.stringify({ call: spec.call, app_key: cfg.omie_app_key, app_secret: cfg.omie_app_secret, param: spec.param });
 const opts = { hostname: 'app.omie.com.br', path: spec.path, method: 'POST',
