@@ -4959,6 +4959,11 @@ function rdNumerarioHTML(proc) {
     (fi.afrmm || 0) + (fi.siscomex || 0) + (fi.dif_frete || 0) +
     despachante + agente + armaz + capat + oplog + fretRod;
 
+  // CBS-importação é crédito recuperável (não-cumulativa) → o CAIXA desembolsado volta
+  // em parte como crédito. Caixa líquido = numerário − crédito de CBS.
+  const cbsCredito   = _reforma ? (fi.cbs || 0) : 0;
+  const caixaLiquido = totalNumerario - cbsCredito;
+
   const row  = (lbl, val, cls = '') =>
     `<div class="rf-row ${cls}"><span class="rf-lbl">${lbl}</span><span class="rf-val">${val}</span></div>`;
   const sep  = '<div class="rf-sep"></div>';
@@ -4990,7 +4995,9 @@ function rdNumerarioHTML(proc) {
         ${row('Operador Logístico',R(oplog))}
         ${row('Frete Rodoviário',  R(fretRod))}
         ${sep}
-        ${row('Total Numerário',   R(totalNumerario), 'rf-final')}
+        ${row('Total Numerário (caixa no desembaraço)', R(totalNumerario), 'rf-final')}
+        ${cbsCredito > 0 ? row('(−) CBS a recuperar como crédito', '− ' + R(cbsCredito), 'rf-credit') : ''}
+        ${cbsCredito > 0 ? row('Caixa líquido após crédito', R(caixaLiquido), 'rf-final') : ''}
       </div>
     </div>`;
 }
