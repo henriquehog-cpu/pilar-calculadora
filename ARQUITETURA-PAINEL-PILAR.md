@@ -174,7 +174,8 @@ Mesma forma do Omie + `origem:'generico'`. Base de alíquotas por produto/NCM.
 
 | Método/Rota | O que faz |
 |---|---|
-| `POST /omie` | Proxy da API Omie (resolve CORS); credenciais de `pilar-config.json`. |
+| `POST /omie` | Proxy da API Omie (resolve CORS); credenciais de `pilar-config.json`. **Só fala com `/api/v1/geral/produtos/`** (OMIE_PATH fixo). |
+| `GET /api/omie/conciliacao` | **[Fase A]** Pagamentos de cliente REALIZADOS no Omie, casados por projeto (PIL-xxx) aos processos ativos. `?nocache=1` zera o cache. 503 se sem credenciais. |
 | `GET /api/dados` | Retorna o `dados.json` inteiro. |
 | `POST /api/dados` | **Merge defensivo BLINDADO**: parte do disco e só sobrescreve chaves presentes no payload (chave ausente = preservada); valida tipos; escrita atômica. Evita apagar fatias por omissão. **Só chaves conhecidas** (`pilar_processos`, `pilar_config`, `pilar_descricoes_di`, `pilar_demandas`, `pilar_simulacoes`); qualquer outra é descartada com `console.warn` (não suja a raiz). **`pilar_config` = merge por SUB-CHAVE** (`{...disco, ...payload}`, 1 nível): POST só com `frete_referencia` preserva `defaults`/`empresa`/`omie` e vice-versa; cada sub-chave enviada substitui a do disco inteira. **Blindagem do frete (dez/2026):** um `frete_referencia` recebido com `atual.data` mais antiga que a do disco (ou sem data válida) é **rejeitado** e o do disco é preservado (`_dataFRAtual`, compara ISO lexicográfico) — impede que um gravador defasado (Astrid/sync automático com cache antigo) **rebaixe** o frete atual; data igual/mais nova substitui normal. `pilar_descricoes_di` segue **replace** de propósito (o painel exclui códigos via `diDeletar`; merge os ressuscitaria). Limpeza de lixo antigo na raiz: `node limpar_raiz_dados.js` (dry-run) / `--aplicar` (backup `dados.json.bak-<ts>` + escrita atômica). `pilar_processos` presente → o ARRAY é substituído pelo do payload, mas cada processo já existente passa por `mesclarProcesso` (objeto parcial não encolhe). Loga em `gravacoes.jsonl`. |
 | `GET/POST/DELETE /api/produtos-genericos[/:nome]` | Catálogo genérico: GET lê; POST faz merge por nome (`?modo=substituir` com guarda de encolhimento ≥20); DELETE remove 1 por nome. |
@@ -611,6 +612,28 @@ uma sub-linha (`fcRenderBaixasRow`) com lista de baixas (data + valor R$, inputs
 baixas). `fcRecebidoBaixas(r)` = Σ valor_reais das baixas. O flag UI `r._open` é removido
 no save (`recebimentos_cliente: _fcRecebimentos.map(({_open,...r})=>r)`). Só recebimentos
 por ora (pagamentos ao fornecedor seguem só por status).
+
+#### Conciliação Omie (Fase A — puxar pagamentos realizados)
+Casa por **projeto**: no Omie o projeto é o número do processo (`PIL-xxx`), então o
+casamento é exato, não por nome/valor. Backend (`painel-proxy.js`):
+- `omieChamar(path, call, param)` — POST genérico à API Omie (credenciais do `pilar-config.json`,
+  trata `faultstring`, timeout 25s). `_omiePaginar` pagina (keys variam por método).
+- Caches em memória (`_omieCache`, TTL): `omieProjetosMap` (10min, `{byCod, byNome}` de
+  `ListarProjetos`), `omieClientesMap` (10min, código→nome), `omieContasReceber` (3min,
+  `ListarContasReceber`), `omieMovimentos` (3min, `ListarMovimentos` = extrato).
+- `montarConciliacaoOmie()`: processos ativos → projetos PIL → `codigo_projeto` ativos →
+  títulos de contas a receber desses projetos (`titMap` por `codigo_lancamento_omie`) →
+  movimentos de **receita realizada** (`detalhes.cNatureza==='R'`, `nCodTitulo∈títulos`,
+  `resumo.nValPago>0`) com data (`dDtPagamento`), valor pago e saldo. Cada baixa carrega
+  `omie_ref = nCodTitulo|data|valor` (dedupe). **O detalhe do título (`ConsultarContaReceber`)
+  NÃO traz baixas** — por isso a fonte é o extrato (`ListarMovimentos`).
+- Painel (`renderConciliacaoOmie`, rota `#/conciliacao-omie`, menu Financeiro): puxa
+  `/api/omie/conciliacao`, lista por processo as baixas do Omie; cada uma sugere o recebimento
+  com saldo mais próximo e importa via `concImportar` (append em `recebimentos_cliente[idx].baixas[]`
+  com `omie_ref`, recalcula status, salva em `/api/processos`). `_concJaImportada` evita duplicar.
+  Botão "↻ Recarregar do Omie" usa `?nocache=1`.
+- **Fase 2 (futuro):** painel criar/empurrar a conta a receber no Omie carimbando o `PIL-xxx`
+  no `codigo_lancamento_integracao` (hoje vazio) — hoje o casamento já é exato via projeto.
 
 ### Trava de câmbio fechado (seção 5 — pagamentos ao fornecedor)
 Regra: **câmbio fechado → o dólar da parcela não muda.** Condição da trava

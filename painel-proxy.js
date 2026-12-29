@@ -696,6 +696,125 @@ function grokRegistrarBaixa(params, req) {
   return { ok: true, baixa_id: bx.id, processo: num, valor: bx.valor, data: bx.data, status: 'pendente' };
 }
 
+// ── Conciliação Omie (Fase A) ────────────────────────────────────────────────
+// Puxa do Omie os pagamentos REALIZADOS de clientes e casa com os processos do
+// painel pelo PROJETO (o projeto do Omie é o número PIL-xxx). Fonte das baixas:
+// ListarMovimentos (extrato) — é o único lugar com data+valor de cada pagamento
+// (o detalhe do título vem sem baixas). Casamento: título → codigo_projeto →
+// nome do projeto (PIL-xxx) → processo. Tudo em cache curto (Omie tem rate limit).
+function omieChamar(pathApi, call, param) {
+  return new Promise((resolve, reject) => {
+    const cfg = lerConfig();
+    if (!cfg.omie_app_key || !cfg.omie_app_secret) return reject(new Error('Credenciais Omie não configuradas.'));
+    const payload = JSON.stringify({ call, app_key: cfg.omie_app_key, app_secret: cfg.omie_app_secret, param });
+    const opts = { hostname: OMIE_HOST, path: pathApi, method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } };
+    const r = https.request(opts, rs => {
+      let d = ''; rs.on('data', c => d += c);
+      rs.on('end', () => {
+        let j; try { j = JSON.parse(d); } catch { return reject(new Error('Resposta Omie inválida.')); }
+        if (j && j.faultstring) return reject(new Error('Omie: ' + j.faultstring));
+        resolve(j);
+      });
+    });
+    r.on('error', reject);
+    r.setTimeout(25000, () => r.destroy(new Error('Timeout na API do Omie.')));
+    r.write(payload); r.end();
+  });
+}
+const _omieCache = {};
+function _omieCacheGet(k, ttl) { const e = _omieCache[k]; return (e && Date.now() - e.ts < ttl) ? e.data : null; }
+function _omieCacheSet(k, data) { _omieCache[k] = { data, ts: Date.now() }; return data; }
+// "dd/mm/aaaa" → "aaaa-mm-dd" (vazio se não casar).
+function _omieDataISO(s) {
+  const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+}
+// Pager genérico. pagKey/regKey/listKey/totKey variam por método do Omie.
+async function _omiePaginar(pathApi, call, baseParam, keys, maxPag) {
+  const { pag, reg, list, tot } = keys;
+  const out = []; let pagina = 1, totPag = 1;
+  do {
+    const r = await omieChamar(pathApi, call, [Object.assign({}, baseParam, { [pag]: pagina, [reg]: 500 })]);
+    const arr = r[list] || [];
+    out.push(...arr);
+    totPag = Number(r[tot]) || 1;
+    pagina++;
+  } while (pagina <= totPag && pagina <= maxPag);
+  return out;
+}
+async function omieProjetosMap() {
+  const c = _omieCacheGet('projetos', 600000); if (c) return c;
+  const arr = await _omiePaginar('/api/v1/geral/projetos/', 'ListarProjetos', {},
+    { pag: 'pagina', reg: 'registros_por_pagina', list: 'cadastro', tot: 'total_de_paginas' }, 10);
+  const byCod = {}, byNome = {};
+  arr.forEach(p => { if (p && p.codigo) { byCod[p.codigo] = p.nome || ''; if (p.nome) byNome[String(p.nome).toUpperCase()] = p.codigo; } });
+  return _omieCacheSet('projetos', { byCod, byNome });
+}
+async function omieClientesMap() {
+  const c = _omieCacheGet('clientes', 600000); if (c) return c;
+  const arr = await _omiePaginar('/api/v1/geral/clientes/', 'ListarClientes', { apenas_importado_api: 'N' },
+    { pag: 'pagina', reg: 'registros_por_pagina', list: 'clientes_cadastro', tot: 'total_de_paginas' }, 20);
+  const map = {};
+  arr.forEach(c2 => { if (c2 && c2.codigo_cliente_omie) map[c2.codigo_cliente_omie] = c2.nome_fantasia || c2.razao_social || ('#' + c2.codigo_cliente_omie); });
+  return _omieCacheSet('clientes', map);
+}
+async function omieContasReceber() {
+  const c = _omieCacheGet('cr', 180000); if (c) return c;
+  const arr = await _omiePaginar('/api/v1/financas/contareceber/', 'ListarContasReceber', { apenas_importado_api: 'N' },
+    { pag: 'pagina', reg: 'registros_por_pagina', list: 'conta_receber_cadastro', tot: 'total_de_paginas' }, 30);
+  return _omieCacheSet('cr', arr);
+}
+async function omieMovimentos() {
+  const c = _omieCacheGet('mov', 180000); if (c) return c;
+  const arr = await _omiePaginar('/api/v1/financas/mf/', 'ListarMovimentos', {},
+    { pag: 'nPagina', reg: 'nRegPorPagina', list: 'movimentos', tot: 'nTotPaginas' }, 80);
+  return _omieCacheSet('mov', arr);
+}
+// Monta a conciliação: por processo ATIVO, os pagamentos de cliente realizados no Omie.
+async function montarConciliacaoOmie() {
+  const proj = await omieProjetosMap();
+  const dados = lerDados();
+  const ativos = dados.pilar_processos.filter(p => { const s = (p && p.status) || 'ativo'; return s !== 'finalizado' && s !== 'concluido'; });
+  const pilSet = new Set(ativos.map(p => String(p.numero).toUpperCase()));
+  const projCodAtivos = new Set();
+  Object.keys(proj.byCod).forEach(cod => { if (pilSet.has(String(proj.byCod[cod]).toUpperCase())) projCodAtivos.add(Number(cod)); });
+
+  const [cr, clientes] = await Promise.all([omieContasReceber(), omieClientesMap()]);
+  const titMap = {};
+  cr.forEach(t => {
+    if (t && projCodAtivos.has(Number(t.codigo_projeto))) {
+      titMap[t.codigo_lancamento_omie] = {
+        pil: proj.byCod[t.codigo_projeto], nCodTitulo: t.codigo_lancamento_omie,
+        cliente: clientes[t.codigo_cliente_fornecedor] || ('#' + t.codigo_cliente_fornecedor),
+        valorTitulo: t.valor_documento, parcela: t.numero_parcela, status: t.status_titulo, venc: _omieDataISO(t.data_vencimento),
+      };
+    }
+  });
+  const titSet = new Set(Object.keys(titMap).map(Number));
+
+  const mov = await omieMovimentos();
+  const baixas = [];
+  mov.forEach(m => {
+    const d = (m && m.detalhes) || {}, r = (m && m.resumo) || {};
+    if (d.cNatureza === 'R' && titSet.has(Number(d.nCodTitulo)) && (Number(r.nValPago) || 0) > 0) {
+      const t = titMap[d.nCodTitulo];
+      baixas.push({ pil: t.pil, nCodTitulo: Number(d.nCodTitulo), cliente: t.cliente,
+        parcela: d.cNumParcela || t.parcela, valor_pago: Number(r.nValPago) || 0,
+        saldo: Number(r.nValAberto) || 0, data: _omieDataISO(d.dDtPagamento),
+        valor_titulo: Number(d.nValorTitulo) || t.valorTitulo,
+        omie_ref: `${d.nCodTitulo}|${_omieDataISO(d.dDtPagamento)}|${Number(r.nValPago) || 0}` });
+    }
+  });
+
+  const por = {};
+  Object.keys(titMap).forEach(k => { const t = titMap[k]; (por[t.pil] = por[t.pil] || { titulos: [], baixas: [] }).titulos.push(t); });
+  baixas.forEach(b => { (por[b.pil] = por[b.pil] || { titulos: [], baixas: [] }).baixas.push(b); });
+
+  return { gerado_em: new Date().toISOString(), projetos_pil: Object.keys(proj.byNome).length,
+    processos_ativos: pilSet.size, titulos: Object.keys(titMap).length, baixas: baixas.length, por_processo: por };
+}
+
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
 
@@ -734,6 +853,20 @@ const server = http.createServer((req, res) => {
       omieReq.write(payload);
       omieReq.end();
     }).catch(() => json(res, 400, { erro: 'Body JSON inválido' }));
+    return;
+  }
+
+  // ── GET /api/omie/conciliacao ───────────────────────────────────────────────
+  // Pagamentos de cliente REALIZADOS no Omie, casados por projeto (PIL-xxx) aos
+  // processos ativos. Read-only. ?nocache=1 ignora o cache em memória.
+  if (req.method === 'GET' && url === '/api/omie/conciliacao') {
+    const cfg = lerConfig();
+    if (!cfg.omie_app_key || !cfg.omie_app_secret)
+      return json(res, 503, { erro: 'Credenciais Omie não configuradas em pilar-config.json.' });
+    if (/[?&]nocache=1/.test(req.url)) { delete _omieCache.cr; delete _omieCache.mov; }
+    montarConciliacaoOmie()
+      .then(r => json(res, 200, r))
+      .catch(e => json(res, 502, { erro: e.message || 'Falha ao consultar o Omie.' }));
     return;
   }
 

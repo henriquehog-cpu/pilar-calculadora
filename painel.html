@@ -458,6 +458,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
     <a class="nav-link" href="#" onclick="return navTo(this, renderFluxoCaixa)">
       <span class="nav-icon">📊</span> Fluxo de Caixa
     </a>
+    <a class="nav-link" href="#" onclick="return navTo(this, renderConciliacaoOmie)">
+      <span class="nav-icon">🔗</span> Conciliação Omie
+    </a>
     <a class="nav-link" href="#" onclick="return navTo(this, renderCambio)">
       <span class="nav-icon">💱</span> Câmbio
     </a>
@@ -504,6 +507,7 @@ const ROTAS = {
   'pedido-embarque':    { fn: renderPedidoEmbarque,      nav: 'renderPedidoEmbarque' },
   'resumo-despachante': { fn: renderResumoDespachante,   nav: 'renderResumoDespachante' },
   'fluxo-caixa':        { fn: renderFluxoCaixa,          nav: 'renderFluxoCaixa' },
+  'conciliacao-omie':   { fn: renderConciliacaoOmie,     nav: 'renderConciliacaoOmie' },
   'cambio':             { fn: renderCambio,              nav: 'renderCambio' },
   'catalogo':           { fn: renderCatalogo,            nav: 'renderCatalogo' },
   'fornecedores':       { fn: renderFornecedores,        nav: 'renderFornecedores' },
@@ -516,7 +520,8 @@ const _fnParaHash = new Map([
   [renderNovaDemanda, '#/nova-demanda'], [renderGrokPendencias, '#/grok-pendencias'],
   [renderOrderRequest, '#/order-request'], [renderProposta, '#/proposta'],
   [renderPedidoEmbarque, '#/pedido-embarque'], [renderResumoDespachante, '#/resumo-despachante'],
-  [renderFluxoCaixa, '#/fluxo-caixa'], [renderCambio, '#/cambio'], [renderCatalogo, '#/catalogo'],
+  [renderFluxoCaixa, '#/fluxo-caixa'], [renderConciliacaoOmie, '#/conciliacao-omie'],
+  [renderCambio, '#/cambio'], [renderCatalogo, '#/catalogo'],
   [renderFornecedores, '#/fornecedores'], [renderConfig, '#/configuracoes'],
 ]);
 
@@ -9211,6 +9216,117 @@ function grokDecidirDemanda(demId, novoStatus) {
   _apiSalvarDemandas(arr);
   toast(novoStatus === 'aprovada' ? '✓ Demanda aprovada.' : '✕ Demanda rejeitada.');
   _renderGrokPendencias();
+}
+
+// ── Conciliação Omie (Fase A) ────────────────────────────────────────────────
+// Puxa de /api/omie/conciliacao os pagamentos de cliente já recebidos no Omie,
+// casados por projeto (PIL-xxx) ao processo. Importa cada baixa pro recebimento
+// escolhido (dedupe por omie_ref), reaproveitando o modelo de baixas.
+let _concData = null;
+function renderConciliacaoOmie() {
+  document.getElementById('vc').innerHTML = `
+    <div style="max-width:980px">
+      <h2 style="margin:0 0 4px">🔗 Conciliação Omie</h2>
+      <p style="color:var(--cinza-med);font-size:13px;margin:0 0 14px">
+        Pagamentos de clientes já recebidos no <strong>Omie</strong>, casados por projeto (PIL-xxx) ao processo.
+        Importe cada baixa pro recebimento certo — ela entra no fluxo de caixa na data real.
+      </p>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:14px">
+        <button class="btn btn-s" onclick="_concCarregar(true)">↻ Recarregar do Omie</button>
+        <span id="conc-status" style="font-size:12px;color:var(--cinza-med)"></span>
+      </div>
+      <div id="conc-body"></div>
+    </div>`;
+  _concCarregar(false);
+}
+function _concCarregar(nocache) {
+  const st = document.getElementById('conc-status');
+  if (st) st.textContent = 'Consultando o Omie… (pode levar alguns segundos)';
+  fetch('/api/omie/conciliacao' + (nocache ? '?nocache=1' : ''))
+    .then(r => r.json())
+    .then(d => { _concData = d; _renderConciliacao(d); })
+    .catch(e => { if (st) st.textContent = 'Erro ao consultar o Omie: ' + e; });
+}
+function _concJaImportada(proc, omieRef) {
+  return (proc.recebimentos_cliente || []).some(r =>
+    (r.baixas || []).some(b => b.omie_ref && b.omie_ref === omieRef));
+}
+function _renderConciliacao(d) {
+  const body = document.getElementById('conc-body');
+  const st   = document.getElementById('conc-status');
+  if (!body) return;
+  if (d && d.erro) { body.innerHTML = `<div class="card" style="padding:14px;color:#C62828">${_grokEsc(d.erro)}</div>`; if (st) st.textContent = ''; return; }
+  const fmtDia = iso => { try { const [a,b,c]=iso.split('-'); return `${c}/${b}/${a}`; } catch { return iso||''; } };
+  if (st) st.textContent = `Gerado ${new Date(d.gerado_em).toLocaleString('pt-BR')} · ${d.processos_ativos} processos ativos · ${d.baixas} baixa(s) no Omie`;
+
+  const procs = JSON.parse(localStorage.getItem('pilar_processos') || '[]');
+  const pils = Object.keys(d.por_processo || {}).sort();
+  if (!pils.length) { body.innerHTML = '<div style="color:var(--cinza-med);font-size:13px">Nenhum pagamento de cliente encontrado no Omie para os processos ativos (confira se o título está no projeto PIL-xxx).</div>'; return; }
+
+  body.innerHTML = pils.map(pil => {
+    const grupo = d.por_processo[pil];
+    const proc  = procs.find(p => String(p.numero).toUpperCase() === pil.toUpperCase());
+    const recs  = (proc && proc.recebimentos_cliente) || [];
+    const semProc = !proc;
+    const baixasHtml = (grupo.baixas || []).length ? grupo.baixas.map(b => {
+      const ja = proc && _concJaImportada(proc, b.omie_ref);
+      const selId = `conc-rec-${pil}-${b.nCodTitulo}-${(b.data||'').replace(/-/g,'')}-${Math.round(b.valor_pago)}`;
+      // sugere o recebimento com saldo em aberto mais próximo do valor pago
+      let sugestao = 0, melhor = Infinity;
+      recs.forEach((r, idx) => {
+        const jaRec = (r.baixas||[]).reduce((s,x)=>s+(Number(x.valor_reais)||0),0);
+        const saldo = (r.valor_reais||0) - jaRec;
+        const dif = Math.abs(saldo - b.valor_pago);
+        if (dif < melhor) { melhor = dif; sugestao = idx; }
+      });
+      const opts = recs.map((r, idx) => {
+        const jaRec = (r.baixas||[]).reduce((s,x)=>s+(Number(x.valor_reais)||0),0);
+        const saldo = (r.valor_reais||0) - jaRec;
+        return `<option value="${idx}"${idx===sugestao?' selected':''}>${_grokEsc(r.descricao||('Parcela '+(idx+1)))} · R$ ${fmtN(r.valor_reais)}${saldo>0.005?` (falta R$ ${fmtN(saldo)})`:' (quitado)'}</option>`;
+      }).join('');
+      return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--cinza-light)">
+        <span style="min-width:150px">💰 <strong>R$ ${fmtN(b.valor_pago)}</strong> em ${fmtDia(b.data)}</span>
+        <span style="font-size:12px;color:var(--cinza-med)">parcela ${_grokEsc(b.parcela||'')}${b.saldo>0.005?` · saldo Omie R$ ${fmtN(b.saldo)}`:''}</span>
+        ${ja ? '<span style="color:var(--turquesa-dark);font-weight:600">✓ importada</span>'
+            : semProc ? '<span style="color:#C62828;font-size:12px">processo não está no painel</span>'
+            : !recs.length ? '<span style="color:#C62828;font-size:12px">sem recebimento cadastrado</span>'
+            : `<select id="${selId}" style="padding:4px 6px;max-width:300px">${opts}</select>
+               <button class="btn btn-s" style="background:#2E7D32;color:#fff" onclick="concImportar('${pil}','${b.omie_ref}', document.getElementById('${selId}').value)">Importar baixa</button>`}
+      </div>`;
+    }).join('') : '<div style="color:var(--cinza-med);font-size:12px;padding:6px 0">Sem pagamentos realizados no Omie.</div>';
+
+    return `<div class="card" style="margin-bottom:12px;padding:14px">
+      <div style="font-weight:700;margin-bottom:2px">${_grokEsc(pil)}${semProc?' <span style="color:#C62828;font-size:12px;font-weight:400">(não encontrado no painel)</span>':''}</div>
+      <div style="font-size:12px;color:var(--cinza-med);margin-bottom:6px">${_grokEsc((grupo.titulos[0]&&grupo.titulos[0].cliente)||'')}</div>
+      ${baixasHtml}
+    </div>`;
+  }).join('');
+}
+function concImportar(pil, omieRef, recebIdx) {
+  if (!_concData || !_concData.por_processo[pil]) return;
+  const b = (_concData.por_processo[pil].baixas || []).find(x => x.omie_ref === omieRef);
+  if (!b) { toast('Baixa não encontrada.'); return; }
+  const todos = JSON.parse(localStorage.getItem('pilar_processos') || '[]');
+  const p = todos.find(x => String(x.numero).toUpperCase() === pil.toUpperCase());
+  if (!p) { toast('Processo não está no painel.'); return; }
+  if (_concJaImportada(p, omieRef)) { toast('Essa baixa já foi importada.'); _renderConciliacao(_concData); return; }
+  const recs = p.recebimentos_cliente || [];
+  const r = recs[parseInt(recebIdx, 10)];
+  if (!r) { toast('Escolha um recebimento.'); return; }
+  if (!Array.isArray(r.baixas)) r.baixas = [];
+  r.baixas.push({ id: Date.now(), data: b.data, valor_reais: Number(b.valor_pago) || 0, omie_ref: omieRef });
+  const recebido = r.baixas.reduce((s, x) => s + (Number(x.valor_reais) || 0), 0);
+  const total = r.valor_reais || 0;
+  if (total > 0 && recebido >= total - 0.005) {
+    r.status = 'recebido';
+    const comData = r.baixas.filter(x => x.data).sort((a, c) => a.data < c.data ? 1 : -1);
+    r.data_realizada = comData.length ? comData[0].data : null;
+  } else { r.status = 'parcial'; r.data_realizada = null; }
+  p.atualizado_em = new Date().toISOString();
+  localStorage.setItem('pilar_processos', JSON.stringify(todos));
+  _apiSalvarProcessos(todos);
+  toast('✓ Baixa importada do Omie.');
+  _renderConciliacao(_concData);
 }
 
 // ── Simulações: o painel não as edita, mas precisa do cache para NÃO apagá-las ─
