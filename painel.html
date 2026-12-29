@@ -1524,40 +1524,40 @@ function renderNovoProcesso(proc, seed) {
             <div class="field"><label>Prev. Chegada Cliente</label>
               <input id="np-chegada" type="date" value="${g.prev_chegada_cliente||''}"></div>
           </div>
-          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--cinza-light);max-width:320px">
+          <div class="g3" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--cinza-light)">
             <div class="field"><label>Regime Tributário</label>
               <select id="np-regime" onchange="npRecalcular()">
                 <option value="presumido"${_regimeProc === 'presumido' ? ' selected' : ''}>Lucro Presumido</option>
                 <option value="real"${_regimeProc === 'real' ? ' selected' : ''}>Lucro Real</option>
               </select>
             </div>
-            <div class="field" style="margin-top:8px"><label>Modelo tributário</label>
+            <div class="field"><label>Modelo tributário</label>
               <select id="np-reforma" onchange="npReformaToggle(); npRecalcular()">
                 <option value="atual"${_reformaProc === 'atual' ? ' selected' : ''}>Atual (2026)</option>
                 <option value="reforma"${_reformaProc === 'reforma' ? ' selected' : ''}>Reforma (2027) — CBS/IBS</option>
               </select>
               <span class="note" style="font-size:11px;color:var(--cinza-med)">2027: PIS/COFINS → CBS; IPI → 0; IBS 0,1% informativo; ICMS mantido</span>
             </div>
-            <div class="field" id="np-cbs-wrap" style="margin-top:8px;display:${_reformaProc === 'reforma' ? 'block' : 'none'}">
+            <div class="field" id="np-cbs-wrap" style="display:${_reformaProc === 'reforma' ? 'block' : 'none'}">
               <label>Alíquota CBS (%)</label>
               <input type="number" id="np-cbs" value="${_cbsProc}" step="0.1" min="0" max="100" oninput="npRecalcular()">
               <span class="note" style="font-size:11px;color:var(--cinza-med)">Importação (base CIF+II) e venda. Crédito sempre (não-cumulativo).</span>
             </div>
-            <div class="field" style="margin-top:8px"><label>Cobertura cambial</label>
+            <div class="field"><label>Cobertura cambial</label>
               <select id="np-cobre-cambio" onchange="npRecalcular()">
                 <option value="sim"${_cobreProc ? ' selected' : ''}>Cobre câmbio (importação normal)</option>
                 <option value="nao"${!_cobreProc ? ' selected' : ''}>Não cobre câmbio (FOC / remessa gratuita)</option>
               </select>
               <span class="note" style="font-size:11px;color:var(--cinza-med)">FOC: o FOB sai do custo (não foi pago), mas continua na base dos impostos; e não entra no pagamento ao fornecedor.</span>
             </div>
-            <div class="field" style="margin-top:8px"><label>Frete internacional</label>
+            <div class="field"><label>Frete internacional</label>
               <select id="np-frete-prepaid" onchange="npRecalcular()">
                 <option value="nao"${!_fretePrepaidProc ? ' selected' : ''}>Pago pela PILAR (entra no custo)</option>
                 <option value="sim"${_fretePrepaidProc ? ' selected' : ''}>Prepaid — pago na origem (fora do custo)</option>
               </select>
               <span class="note" style="font-size:11px;color:var(--cinza-med)">Prepaid: o frete foi pago na origem pelo exportador → sai do custo da PILAR, mas CONTINUA na base dos impostos (CIF/valor aduaneiro). Mesmo tratamento do FOC, só que no frete.</span>
             </div>
-            <div class="field" style="margin-top:8px"><label>Recebimento — dias após atracação</label>
+            <div class="field"><label>Recebimento — dias após atracação</label>
               <input type="number" id="np-receb-dias" value="${_rebDias}" step="1" min="0" placeholder="ex.: 30" onchange="npReceberDiasChange()">
               <span class="note" style="font-size:11px;color:var(--cinza-med)">Prazo do cliente contado da chegada ao porto. Em branco/0 = regra antiga (data do pedido). Com valor, as parcelas caem em atracação + N, 2N, 3N…</span>
             </div>
@@ -8350,6 +8350,7 @@ function renderCatalogo() {
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:12px">
         <h2 style="font-size:18px;font-weight:700">Catálogo de Produtos — Omie</h2>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn btn-s" onclick="exportarNovosOmieGeral()" title="Gera 1 planilha com TODOS os produtos novos (que ainda não estão no Omie) de TODOS os pedidos">⬇ Exportar novos p/ Omie (todos os pedidos)</button>
           <button class="btn btn-s" onclick="catImportarXlsx()">⬆ Importar .xlsx do Omie</button>
           <button class="btn btn-p" onclick="catSincronizar(this)">↻ Sincronizar API Omie</button>
           <input type="file" id="cat-file" accept=".xlsx,.xls" style="display:none" onchange="catProcessarXlsx(this)">
@@ -8830,11 +8831,9 @@ function npUpdateExportBtn() {
   }
 }
 
-function npExportarOmie() {
-  if (typeof XLSX === 'undefined') { toast('SheetJS não carregado.'); return; }
-  const novos = _itens.filter(it => it.is_novo && (it.codigo || it.descricao));
-  if (!novos.length) return;
-
+// Monta e baixa a planilha de cadastro de produtos no formato de importação do Omie.
+// Reutilizado pelo export do processo (npExportarOmie) e pelo export GERAL (todos os pedidos).
+function _omieBuildExportXLSX(novos, nomeArquivo) {
   const FAMILIA_MAP = {
     'MICL': 'TECIDOS', 'MITE': 'TECIDOS', 'MIMA': 'TECIDOS', 'MIVO': 'TECIDOS',
     'COBT': 'COLCHAS', 'COBJ': 'COLCHAS', 'COBE': 'COLCHAS',
@@ -8842,10 +8841,7 @@ function npExportarOmie() {
     'ALMO': 'ALMOFADAS', 'TOAL': 'TOALHAS', 'TAPE': 'TAPETES',
     'STOR': 'CORTINAS', 'CORT': 'CORTINAS'
   };
-
-  function detectFamilia(codigo) {
-    return FAMILIA_MAP[(codigo || '').toUpperCase().slice(0, 4)] || '';
-  }
+  const detectFamilia = codigo => FAMILIA_MAP[(codigo || '').toUpperCase().slice(0, 4)] || '';
 
   const headerRow = new Array(34).fill(null);
   const headerNames = [
@@ -8864,35 +8860,63 @@ function npExportarOmie() {
   headerNames.forEach((h, j) => { headerRow[j + 1] = h; });
 
   const aoa = [
-    new Array(34).fill(null),
-    new Array(34).fill(null),
-    new Array(34).fill(null),
-    new Array(34).fill(null),
+    new Array(34).fill(null), new Array(34).fill(null),
+    new Array(34).fill(null), new Array(34).fill(null),
     headerRow,
     ...novos.map(it => {
       const row = new Array(34).fill(null);
-      row[2]  = it.codigo                       || null; // C
-      row[3]  = it.descricao                    || null; // D
-      row[4]  = it.ncm                          || null; // E
-      row[8]  = it.unidade                      || 'PC'; // I
-      row[9]  = detectFamilia(it.codigo);                // J
-      row[15] = '00';                                    // P
-      row[16] = it.peso_liq_unit   || null;             // Q
-      row[17] = it.peso_bruto_unit || null;             // R
-      row[19] = it.largura_cm      || null;             // T
-      row[21] = 'PILAR';                                // V
-      row[28] = '00';                                   // AC
-      row[29] = '1';                                    // AD
+      row[2]  = it.codigo    || null;                                   // C
+      row[3]  = it.descricao || null;                                   // D
+      row[4]  = it.ncm       || null;                                   // E
+      row[8]  = it.unidade   || 'PC';                                   // I
+      row[9]  = detectFamilia(it.codigo);                               // J
+      row[15] = '00';                                                   // P
+      row[16] = it.peso_liq_unit   ?? it.peso_liq   ?? null;            // Q (editor OU salvo)
+      row[17] = it.peso_bruto_unit ?? it.peso_bruto ?? null;            // R
+      row[19] = it.largura_cm      ?? it.largura    ?? null;            // T
+      row[21] = 'PILAR';                                                // V
+      row[28] = '00';                                                   // AC
+      row[29] = '1';                                                    // AD
       return row;
     })
   ];
 
-  const numero = val('np-numero') || 'NOVO';
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   XLSX.utils.book_append_sheet(wb, ws, 'Omie_Produtos');
-  XLSX.writeFile(wb, `OMIE_NOVOS_PRODUTOS_${numero}.xlsx`);
+  XLSX.writeFile(wb, nomeArquivo);
+}
+
+function npExportarOmie() {
+  if (typeof XLSX === 'undefined') { toast('SheetJS não carregado.'); return; }
+  const novos = _itens.filter(it => it.is_novo && (it.codigo || it.descricao));
+  if (!novos.length) return;
+  _omieBuildExportXLSX(novos, `OMIE_NOVOS_PRODUTOS_${val('np-numero') || 'NOVO'}.xlsx`);
   toast(`✓ ${novos.length} produto(s) exportado(s) — importe no Omie para cadastrar`);
+}
+
+// Export GERAL: varre TODOS os pedidos e junta os produtos NOVOS (código que ainda não
+// está no Catálogo Omie), sem repetir código, numa única planilha.
+function exportarNovosOmieGeral() {
+  if (typeof XLSX === 'undefined') { toast('SheetJS não carregado.'); return; }
+  const cat   = JSON.parse(localStorage.getItem('pilar_catalogo_omie') || '[]');
+  const noCat  = new Set(cat.map(p => (p.codigo || '').trim().toLowerCase()).filter(Boolean));
+  const procs = JSON.parse(localStorage.getItem('pilar_processos') || '[]');
+  const vistos = new Set();
+  const novos = [];
+  procs.forEach(p => {
+    (p.itens || []).forEach(it => {
+      const cod = (it.codigo || '').trim();
+      if (!cod) return;
+      const low = cod.toLowerCase();
+      if (noCat.has(low) || vistos.has(low)) return;   // já no Omie, ou já coletado
+      vistos.add(low);
+      novos.push(Object.assign({ _processo: p.numero }, it));
+    });
+  });
+  if (!novos.length) { toast('Nenhum produto novo em nenhum pedido — tudo já está no Omie.'); return; }
+  _omieBuildExportXLSX(novos, `OMIE_NOVOS_PRODUTOS_GERAL_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  toast(`✓ ${novos.length} produto(s) novo(s) de todos os pedidos exportado(s).`);
 }
 
 // ── Persistência servidor ──────────────────────────────────────────────────

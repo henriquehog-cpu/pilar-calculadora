@@ -871,6 +871,20 @@ origem → só impostos + serviços entram no custo).
   `frete_prepaid`, o **Frete Internacional não entra no numerário** (o despachante não paga o frete).
 - **Resumo Fiscal (seção 5) e Resumo Despachante:** exibem **FOB Mercadoria** e **Frete Internacional**
   (USD e R$) antes do CIF Total (CIF = FOB + Frete), para clareza do que compõe a base.
+- **Caixa líquido (dez/2026):** `rdNumerarioHTML` acrescenta, após o Total Numerário, **"(−) CBS a
+  recuperar como crédito"** e **"Caixa líquido após crédito"** (`totalNumerario − fi.cbs`, só na reforma)
+  — o numerário é caixa bruto no desembaraço; a CBS volta como crédito.
+
+**Export de novos produtos p/ Omie — GERAL (dez/2026):** `_omieBuildExportXLSX(novos, nomeArquivo)` é o
+builder único (formato de importação Omie, 34 colunas; lê `peso_liq_unit`/`peso_liq`, `largura_cm`/`largura`
+etc. p/ servir item do editor E item salvo). `npExportarOmie` exporta os novos do processo aberto;
+`exportarNovosOmieGeral` varre **todos os pedidos** (`pilar_processos`), junta os produtos cujo código NÃO
+está no `pilar_catalogo_omie`, sem repetir código, numa só planilha. Botão **"⬇ Exportar novos p/ Omie
+(todos os pedidos)"** no topo da tela Catálogo Omie (`renderCatalogo`).
+
+**Layout Dados Gerais:** os campos fiscais/logísticos (Regime, Modelo tributário, CBS, Cobertura cambial,
+Frete internacional, Recebimento dias após atracação) ficam numa grade `.g3` (3 colunas, lado a lado) em
+vez de empilhados.
 
 **Modelo tributário no Painel (etapa 2, dez/2026) — `calc.js` + `calc-processo.js` + `painel.html`:**
 espelha a Calculadora. No editor de processo há o select `#np-reforma` (Atual 2026 | Reforma 2027)
