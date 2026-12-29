@@ -4574,9 +4574,10 @@ function rdSelecionarProcesso(id) {
       <td>${it.descricao||'—'}</td>
       <td><input id="di-${i}" value="${esc(descDI)}" placeholder="Descrição para DI/DUIMP"
         style="width:100%;padding:4px 6px;border:1px solid var(--border);border-radius:3px;font-size:12px">
-        <div style="display:flex;gap:6px;margin-top:4px">
+        <div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap">
           <button type="button" id="di-ia-${i}" onclick="rdGerarDI(${i})" title="Gerar descrição DI com IA (base: descrição + NCM)" style="background:rgba(0,188,212,.12);border:1px solid var(--turquesa);color:var(--turquesa-dark);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer">✨ Gerar (IA)</button>
-          <button type="button" onclick="rdSalvarDI(${i})" title="Salvar esta descrição no Banco de Descrições DI (por código)" style="background:none;border:1px solid var(--border);color:var(--cinza);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer">💾 Salvar no banco</button>
+          <button type="button" onclick="rdAplicarDITodos(${i})" title="Aplicar esta descrição a todas as cores do mesmo tecido (mesmo família.largura.gramatura)" style="background:none;border:1px solid var(--border);color:var(--cinza);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer">↧ Aplicar a iguais</button>
+          <button type="button" onclick="rdSalvarDI(${i})" title="Salvar esta descrição no Banco de Descrições DI (por código)" style="background:none;border:1px solid var(--border);color:var(--cinza);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer">💾 Salvar</button>
         </div></td>
       <td style="font-family:monospace;font-size:11px">${it.ncm||'—'}</td>
       <td style="text-align:right">${fmtN(it.quantidade,0)}</td>
@@ -4608,8 +4609,9 @@ function rdSelecionarProcesso(id) {
           </tr></tfoot>
         </table>
       </div>
-      <div style="padding:10px 16px;font-size:12px;color:var(--cinza-med);background:var(--cinza-light)">
-        ✎ Edite a "Descrição DI" antes de gerar o arquivo. Use <strong>✨ Gerar (IA)</strong> para rascunhar com base na descrição + NCM, revise, e <strong>💾 Salvar no banco</strong> para guardar por código (reaproveita nos próximos processos).
+      <div style="padding:10px 16px;font-size:12px;color:var(--cinza-med);background:var(--cinza-light);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <span>✎ <strong>✨ Gerar (IA)</strong> rascunha com base na descrição + NCM. <strong>↧ Aplicar a iguais</strong> copia a descrição pra todas as cores do mesmo tecido. <strong>💾 Salvar</strong> guarda por código (reaproveita depois).</span>
+        <button type="button" onclick="rdSalvarDITodos()" title="Salvar TODAS as descrições DI preenchidas no banco (por código)" style="background:var(--turquesa);border:none;color:#fff;border-radius:5px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap">💾 Salvar todos no banco</button>
       </div>
     </div>
     ${rdNumerarioHTML(_rdProcesso)}`;
@@ -4656,6 +4658,40 @@ function rdSalvarDI(i) {
   banco[cod] = txt;
   localStorage.setItem('pilar_descricoes_di', JSON.stringify(banco)); // cache + sync p/ servidor
   toast(`✓ Descrição DI salva no banco para ${cod}`);
+}
+
+// Aplica a descrição DI desta linha a TODAS as cores do mesmo tecido (mesmo prefixo
+// FAMILIA.LARGURA.GRAMATURA — ignora o sequencial/cor). Evita a IA gerar texto diferente
+// pra cada cor do mesmo produto.
+function rdAplicarDITodos(i) {
+  if (!_rdProcesso) return;
+  const it = (_rdProcesso.itens || [])[i];
+  const inp = document.getElementById('di-' + i);
+  if (!it || !inp) return;
+  const txt = (inp.value || '').trim();
+  if (!txt) { toast('Gere/preencha a descrição nesta linha primeiro.'); return; }
+  const base = (it.codigo || '').split('.').slice(0, 3).join('.').toUpperCase();
+  if (!base) { toast('Item sem código base (FAMILIA.LARGURA.GRAMATURA).'); return; }
+  let n = 0;
+  (_rdProcesso.itens || []).forEach((o, j) => {
+    const ob = (o.codigo || '').split('.').slice(0, 3).join('.').toUpperCase();
+    if (ob === base) { const el = document.getElementById('di-' + j); if (el) { el.value = txt; n++; } }
+  });
+  toast(`Descrição aplicada a ${n} item(ns) do tecido ${base}.`);
+}
+// Salva TODAS as descrições DI preenchidas no banco de uma vez (por código).
+function rdSalvarDITodos() {
+  if (!_rdProcesso) return;
+  const banco = JSON.parse(localStorage.getItem('pilar_descricoes_di') || '{}');
+  let n = 0;
+  (_rdProcesso.itens || []).forEach((it, j) => {
+    const el = document.getElementById('di-' + j);
+    const cod = (it.codigo || '').trim();
+    if (el && cod) { const t = (el.value || '').trim(); if (t) { banco[cod] = t; n++; } }
+  });
+  if (!n) { toast('Nada preenchido para salvar.'); return; }
+  localStorage.setItem('pilar_descricoes_di', JSON.stringify(banco)); // cache + sync
+  toast(`✓ ${n} descrição(ões) DI salvas no banco.`);
 }
 
 // Monta um proc pronto para npCalcResultado a partir do processo salvo
