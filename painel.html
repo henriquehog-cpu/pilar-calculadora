@@ -2499,7 +2499,7 @@ function npSalvar() {
     // Anti-clobber: como estão no dadosForm, o spread em todos[idx] os grava sem
     // perder o resto. Parcelas/datas/data_realizada vêm verbatim do estado.
     pagamentos_fornecedor: _fcPagamentos,
-    recebimentos_cliente:  _fcRecebimentos,
+    recebimentos_cliente:  _fcRecebimentos.map(({ _open, ...r }) => r),  // _open é só UI
     numerario_despachante: fcNumerarioParaSalvar()
   };
 
@@ -3510,10 +3510,24 @@ function fcConsolidadoEventos() {
       add(p.data_realizada || p.data_prevista, proc.numero, nome,
           `Pgto ${p.descricao || 'fornecedor'}`, 'saida', p.valor_reais,
           !!p.data_realizada || p.status === 'pago', proc.id));
-    (proc.recebimentos_cliente || []).forEach(r =>
-      add(r.data_realizada || r.data_prevista, proc.numero, nome,
-          `Receb. ${r.descricao || 'cliente'}${r.cliente ? ' — ' + r.cliente : ''}`, 'entrada', r.valor_reais,
-          !!r.data_realizada || r.status === 'recebido', proc.id));
+    (proc.recebimentos_cliente || []).forEach(r => {
+      const prefixo = `Receb. ${r.descricao || 'cliente'}${r.cliente ? ' — ' + r.cliente : ''}`;
+      const baixas  = Array.isArray(r.baixas) ? r.baixas : [];
+      if (baixas.length) {
+        // Cada baixa = entrada REALIZADA na data em que caiu; o saldo em aberto
+        // (valor − baixas) fica previsto na data_prevista.
+        const totBaixado = baixas.reduce((s, b) => s + (Number(b.valor_reais) || 0), 0);
+        baixas.forEach(b =>
+          add(b.data, proc.numero, nome, `${prefixo} (baixa)`, 'entrada', Number(b.valor_reais) || 0, true, proc.id));
+        const saldo = (r.valor_reais || 0) - totBaixado;
+        if (saldo > 0.005)
+          add(r.data_prevista || r.data_realizada, proc.numero, nome, `${prefixo} (saldo)`, 'entrada', saldo, false, proc.id);
+      } else {
+        add(r.data_realizada || r.data_prevista, proc.numero, nome,
+            prefixo, 'entrada', r.valor_reais,
+            !!r.data_realizada || r.status === 'recebido', proc.id);
+      }
+    });
     const nums = proc.numerario_despachante || [];
     if (nums.length) {
       const n0 = nums[0] || {};
@@ -3864,8 +3878,13 @@ function fcRenderRecebimentos() {
     else nlEl.textContent = `Total NF: USD ${fmtN(nfTotalUSD)}`;
   }
 
+  const ncols = multi ? 9 : 8;
   tbody.innerHTML = _fcRecebimentos.map((r, i) => {
-    const statusSel = ['previsto','recebido','atrasado'].map(s =>
+    const temBaixas = Array.isArray(r.baixas) && r.baixas.length > 0;
+    const recebido  = fcRecebidoBaixas(r);
+    const saldoAb   = (r.valor_reais || 0) - recebido;
+    const quitado   = temBaixas && saldoAb <= 0.005 && (r.valor_reais || 0) > 0;
+    const statusSel = ['previsto','parcial','recebido','atrasado'].map(s =>
       `<option${r.status===s?' selected':''}>${s}</option>`).join('');
     const pct = ((r.percentual ?? 1/n) * 100).toFixed(1);
     const cliCell = multi ? `<td><select class="fc-cli" style="width:104px;padding:4px 6px"
@@ -3893,17 +3912,19 @@ function fcRenderRecebimentos() {
       <td><input type="date" value="${r.data_prevista||''}" style="width:120px"
         oninput="fcChangeRecebimento(${i},'data_prevista',this.value)"></td>
       <td>
-        <select style="width:88px;padding:4px 6px"
+        <select style="width:88px;padding:4px 6px"${temBaixas?' disabled title="status derivado das baixas"':''}
           oninput="fcChangeRecebimento(${i},'status',this.value)">${statusSel}</select>
+        ${temBaixas?`<div style="font-size:10px;margin-top:2px;color:${quitado?'var(--turquesa-dark)':'#C62828'}">${quitado?'quitado':'parcial · R$ '+fmtN(recebido)}</div>`:''}
       </td>
       <td style="white-space:nowrap">
-        ${r.status !== 'recebido'
+        <button class="btn btn-s btn-sm" onclick="fcToggleBaixas(${i})" style="margin-right:4px">${r._open?'▴':'▾'} Baixas${temBaixas?` (${r.baixas.length})`:''}</button>
+        ${(r.status !== 'recebido' && !temBaixas)
           ? `<button class="btn btn-s btn-sm" onclick="fcMarcarRecebido(${i})" style="margin-right:4px">✓ Recebido</button>`
           : ''}
         <button class="btn btn-s btn-sm" style="color:#c62828" onclick="fcRemoveRecebimento(${i})">✕</button>
       </td>
-    </tr>`;
-  }).join('') || `<tr><td colspan="${multi?9:8}" style="text-align:center;padding:16px;color:var(--cinza-med)">Nenhum recebimento</td></tr>`;
+    </tr>${r._open ? fcRenderBaixasRow(r, i, ncols, recebido, saldoAb) : ''}`;
+  }).join('') || `<tr><td colspan="${ncols}" style="text-align:center;padding:16px;color:var(--cinza-med)">Nenhum recebimento</td></tr>`;
   fcAtualizarFootRec();
 }
 
@@ -4029,6 +4050,83 @@ function fcMarcarRecebido(i) {
   _fcRecebimentos[i].status = 'recebido';
   _fcRecebimentos[i].data_realizada = today();
   fcRenderRecebimentos();
+}
+
+// ── Baixas (pagamentos parciais) de um recebimento ───────────────────────────
+// Cada baixa = { id, data, valor_reais }. O status do recebimento passa a ser
+// DERIVADO da soma das baixas: 'parcial' enquanto soma < valor; 'recebido' quando
+// soma ≥ valor. Sem baixas, o status continua manual (previsto/recebido/atrasado).
+function fcRecebidoBaixas(r) {
+  return (Array.isArray(r.baixas) ? r.baixas : [])
+    .reduce((s, b) => s + (Number(b.valor_reais) || 0), 0);
+}
+function fcSyncStatusBaixas(r) {
+  const baixas = Array.isArray(r.baixas) ? r.baixas : [];
+  if (!baixas.length) return;                      // sem baixas → status manual
+  const recebido = fcRecebidoBaixas(r);
+  const total    = r.valor_reais || 0;
+  if (total > 0 && recebido >= total - 0.005) {
+    r.status = 'recebido';
+    const comData = baixas.filter(b => b.data).sort((a, b) => a.data < b.data ? 1 : -1);
+    r.data_realizada = comData.length ? comData[0].data : today();   // data da última baixa
+  } else {
+    r.status = 'parcial';
+    r.data_realizada = null;
+  }
+}
+function fcToggleBaixas(i) {
+  const r = _fcRecebimentos[i]; if (!r) return;
+  r._open = !r._open;
+  fcRenderRecebimentos();
+}
+function fcAddBaixa(i) {
+  const r = _fcRecebimentos[i]; if (!r) return;
+  (r.baixas = r.baixas || []).push({ id: Date.now(), data: today(), valor_reais: 0 });
+  r._open = true;
+  fcSyncStatusBaixas(r);
+  fcRenderRecebimentos(); fcRenderResumo();
+}
+function fcChangeBaixa(i, j, campo, valor) {
+  const r = _fcRecebimentos[i]; if (!r || !r.baixas || !r.baixas[j]) return;
+  r.baixas[j][campo] = campo === 'valor_reais' ? (parseFloat(valor) || 0) : valor;
+  fcSyncStatusBaixas(r);
+  fcRenderRecebimentos(); fcRenderResumo();
+}
+function fcRemoveBaixa(i, j) {
+  const r = _fcRecebimentos[i]; if (!r || !r.baixas) return;
+  r.baixas.splice(j, 1);
+  if (!r.baixas.length && r.status === 'parcial') r.status = 'previsto';
+  fcSyncStatusBaixas(r);
+  fcRenderRecebimentos(); fcRenderResumo();
+}
+// Sub-linha expansível com o editor de baixas (data + valor R$). Inputs em onchange
+// (dispara no blur) para não roubar foco a cada tecla.
+function fcRenderBaixasRow(r, i, ncols, recebido, saldoAb) {
+  const linhas = (r.baixas || []).map((b, j) => `<tr>
+      <td style="padding:2px 8px"><input type="date" value="${b.data || ''}" style="width:130px"
+        onchange="fcChangeBaixa(${i},${j},'data',this.value)"></td>
+      <td style="padding:2px 8px;text-align:right">R$ <input type="number" step="0.01" value="${(b.valor_reais || 0).toFixed(2)}"
+        style="width:120px;text-align:right" onchange="fcChangeBaixa(${i},${j},'valor_reais',this.value)"></td>
+      <td style="padding:2px 8px"><button class="btn btn-s btn-sm" style="color:#c62828" onclick="fcRemoveBaixa(${i},${j})">✕</button></td>
+    </tr>`).join('') ||
+    `<tr><td colspan="3" style="padding:4px 8px;color:var(--cinza-med)">Nenhuma baixa lançada</td></tr>`;
+  const quitado = saldoAb <= 0.005 && (r.valor_reais || 0) > 0;
+  return `<tr><td colspan="${ncols}" style="background:var(--cinza-light);padding:10px 16px">
+    <div style="font-weight:600;font-size:12px;margin-bottom:6px">Baixas (pagamentos parciais) — ${esc(r.descricao || 'recebimento')}</div>
+    <table style="width:auto;border-collapse:collapse;font-size:12px">
+      <thead><tr style="font-weight:600;color:var(--cinza-med)">
+        <th style="text-align:left;padding:2px 8px">Data</th>
+        <th style="text-align:right;padding:2px 8px">Valor R$</th><th></th>
+      </tr></thead>
+      <tbody>${linhas}</tbody>
+    </table>
+    <div style="margin-top:8px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+      <button class="btn btn-s btn-sm" onclick="fcAddBaixa(${i})">＋ Baixa</button>
+      <span style="font-size:12px">Recebido <b>R$ ${fmtN(recebido)}</b> de R$ ${fmtN(r.valor_reais)} — ${
+        quitado ? `<b style="color:var(--turquesa-dark)">quitado</b>`
+                : `falta <b style="color:#C62828">R$ ${fmtN(saldoAb)}</b>`}</span>
+    </div>
+  </td></tr>`;
 }
 
 function fcRenderResumo() {

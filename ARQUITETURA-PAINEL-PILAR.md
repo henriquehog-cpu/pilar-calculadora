@@ -119,8 +119,10 @@ Mesma forma do Omie + `origem:'generico'`. Base de alíquotas por produto/NCM.
   notasFiscais: [ {tipo,numero,data} ],
   pagamentos_fornecedor: [ { id, descricao, percentual, valor_usd, data_prevista,
                              data_realizada, cambio, valor_reais, status ('previsto'|'pago'|'atrasado'), usd_manual } ],
-  recebimentos_cliente:  [ { ...análogo, status ('previsto'|'recebido'|'atrasado'),
-                             cliente? } ],  // cliente opcional: parcela de um cliente; vazio/ausente = processo inteiro
+  recebimentos_cliente:  [ { ...análogo, status ('previsto'|'parcial'|'recebido'|'atrasado'),
+                             cliente?,                      // cliente opcional: parcela de um cliente; vazio/ausente = processo inteiro
+                             baixas?: [ {id, data, valor_reais} ] } ],  // pagamentos PARCIAIS do cliente (modelo Omie: título + baixas).
+                             // Com baixas, status é DERIVADO (fcSyncStatusBaixas): soma<valor→'parcial', soma≥valor→'recebido' (data_realizada = data da última baixa).
   numerario_despachante: [ ... ],
   resultado: { fob_total_usd, cif_total_brl, custo_final_total, nf_total_brl, lucro_brl, margem_pct, ... },
   pvItens?, demandaId?,  // quando o processo nasceu de uma demanda
@@ -594,6 +596,21 @@ câmbio NÃO passam por aqui** — têm rotas próprias e são salvos explicitam
 `fcConsolidadoEventos()` varre todos os processos ativos e emite eventos (parcela = 1
 evento; numerário = 1 consolidado/processo), usando `data_realizada` se houver, senão
 `data_prevista`. Alimenta a linha do tempo e o `fcExportarExcel`.
+- **Recebimentos com baixas parciais:** se `r.baixas` tem itens, cada baixa vira uma
+  **entrada REALIZADA na sua própria data** (`{data, valor_reais}`) e o **saldo em aberto**
+  (`valor_reais − Σbaixas`) vira uma entrada **prevista** na `data_prevista`. Sem baixas,
+  mantém 1 evento pelo valor total (comportamento anterior). Isso corrige o descasamento
+  do resumo por mês quando o cliente paga em várias vezes.
+
+#### Baixas (pagamentos parciais) — seção 6, Fluxo de Caixa
+Modelo Omie (título + baixas). Cada recebimento ganha botão **▾ Baixas (n)** que expande
+uma sub-linha (`fcRenderBaixasRow`) com lista de baixas (data + valor R$, inputs em
+`onchange` p/ não roubar foco) e rodapé "Recebido R$X de R$Y — falta/quitado".
+`fcAddBaixa`/`fcChangeBaixa`/`fcRemoveBaixa` mutam `r.baixas` e chamam `fcSyncStatusBaixas`
+(status derivado: `parcial`/`recebido`; o `<select>` de status fica `disabled` quando há
+baixas). `fcRecebidoBaixas(r)` = Σ valor_reais das baixas. O flag UI `r._open` é removido
+no save (`recebimentos_cliente: _fcRecebimentos.map(({_open,...r})=>r)`). Só recebimentos
+por ora (pagamentos ao fornecedor seguem só por status).
 
 ### Trava de câmbio fechado (seção 5 — pagamentos ao fornecedor)
 Regra: **câmbio fechado → o dólar da parcela não muda.** Condição da trava
