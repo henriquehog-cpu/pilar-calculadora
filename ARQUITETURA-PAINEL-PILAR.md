@@ -1128,7 +1128,9 @@ grava**. Você revisa e `rdSalvarDI(i)` grava em `pilar_descricoes_di[codigo]` (
 Assim a descrição é reaproveitada por código nos próximos processos. Nada vai ao banco sem seu OK.
 Como a IA varia o texto a cada chamada, há **↧ Aplicar a iguais** (`rdAplicarDITodos`): copia a
 descrição validada da linha para todas as cores do mesmo tecido (mesmo prefixo
-`FAMILIA.LARGURA.GRAMATURA`, ignora o sequencial/cor), e **💾 Salvar todos no banco**
+`FAMILIA.LARGURA.GRAMATURA`, ignora o sequencial/cor) **acrescentando a COR de cada item**
+(`_rdCorDoItem`: campo cor/estampa, ou o texto após o último "<n>CM " da descrição) como sufixo
+"COR: <cor>." — base igual para todas, cor por item; e **💾 Salvar todos no banco**
 (`rdSalvarDITodos`): grava de uma vez todas as descrições preenchidas. O prompt instrui a NÃO
 acrescentar "CÓDIGO DO PRODUTO/FORNECEDOR" no fim (vai em coluna separada) e a descrever o produto
 de forma que a mesma descrição sirva para todas as cores da referência.

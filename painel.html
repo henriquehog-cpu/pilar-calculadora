@@ -4663,21 +4663,34 @@ function rdSalvarDI(i) {
 // Aplica a descrição DI desta linha a TODAS as cores do mesmo tecido (mesmo prefixo
 // FAMILIA.LARGURA.GRAMATURA — ignora o sequencial/cor). Evita a IA gerar texto diferente
 // pra cada cor do mesmo produto.
+// Cor do item: usa o campo cor/estampa; se vazio, tenta o texto após o último "<n>CM " da
+// descrição (ex.: "...250CM MARINHO" → "MARINHO").
+function _rdCorDoItem(it) {
+  const c = (it.cor || '').trim();
+  if (c) return c.toUpperCase();
+  const d = (it.descricao || '').toUpperCase();
+  const idx = d.lastIndexOf('CM ');
+  return idx >= 0 ? d.slice(idx + 3).trim() : '';
+}
 function rdAplicarDITodos(i) {
   if (!_rdProcesso) return;
   const it = (_rdProcesso.itens || [])[i];
   const inp = document.getElementById('di-' + i);
   if (!it || !inp) return;
-  const txt = (inp.value || '').trim();
-  if (!txt) { toast('Gere/preencha a descrição nesta linha primeiro.'); return; }
-  const base = (it.codigo || '').split('.').slice(0, 3).join('.').toUpperCase();
-  if (!base) { toast('Item sem código base (FAMILIA.LARGURA.GRAMATURA).'); return; }
+  // base = descrição desta linha SEM eventual sufixo de cor (pra não duplicar ao reaplicar)
+  let base = (inp.value || '').trim().replace(/\s*COR:\s*[^.]*\.?\s*$/i, '').trim();
+  if (!base) { toast('Gere/preencha a descrição nesta linha primeiro.'); return; }
+  const prefixo = (it.codigo || '').split('.').slice(0, 3).join('.').toUpperCase();
+  if (!prefixo) { toast('Item sem código base (FAMILIA.LARGURA.GRAMATURA).'); return; }
   let n = 0;
   (_rdProcesso.itens || []).forEach((o, j) => {
     const ob = (o.codigo || '').split('.').slice(0, 3).join('.').toUpperCase();
-    if (ob === base) { const el = document.getElementById('di-' + j); if (el) { el.value = txt; n++; } }
+    if (ob === prefixo) {
+      const el = document.getElementById('di-' + j);
+      if (el) { const cor = _rdCorDoItem(o); el.value = base + (cor ? ` COR: ${cor}.` : ''); n++; }
+    }
   });
-  toast(`Descrição aplicada a ${n} item(ns) do tecido ${base}.`);
+  toast(`Descrição aplicada a ${n} item(ns) do tecido ${prefixo} (com a cor de cada um).`);
 }
 // Salva TODAS as descrições DI preenchidas no banco de uma vez (por código).
 function rdSalvarDITodos() {
