@@ -617,7 +617,12 @@ por ora (pagamentos ao fornecedor seguem só por status).
 Casa por **projeto**: no Omie o projeto é o número do processo (`PIL-xxx`), então o
 casamento é exato, não por nome/valor. Backend (`painel-proxy.js`):
 - `omieChamar(path, call, param)` — POST genérico à API Omie (credenciais do `pilar-config.json`,
-  trata `faultstring`, timeout 25s). `_omiePaginar` pagina (keys variam por método).
+  trata `faultstring`, timeout 25s). `_omiePaginar` pagina em **paralelo** (pág.1 → total → demais
+  em lotes de 8; keys variam por método).
+- **Cálculo em 2º plano** (`_concState` + `_concRefresh`, TTL 3min): varrer o extrato (~10 mil
+  movimentos) é lento, então NUNCA roda dentro do request (evitava 504 do nginx). O endpoint serve
+  o último resultado pronto e dispara o refresh; se ainda não há dado, responde `{status:'calculando'}`
+  e o painel faz **polling** (`_concCarregar`, a cada 4s, até ~20x). `?nocache=1` força recálculo.
 - Caches em memória (`_omieCache`, TTL): `omieProjetosMap` (10min, `{byCod, byNome}` de
   `ListarProjetos`), `omieClientesMap` (10min, código→nome), `omieContasReceber` (3min,
   `ListarContasReceber`), `omieMovimentos` (3min, `ListarMovimentos` = extrato).

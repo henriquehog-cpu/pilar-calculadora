@@ -730,17 +730,22 @@ function _omieDataISO(s) {
   const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
 }
-// Pager genérico. pagKey/regKey/listKey/totKey variam por método do Omie.
+// Pager genérico PARALELO. Busca a pág. 1 (p/ saber o total), depois as demais em
+// lotes concorrentes (Omie: 240 req/min/método). pagKey/regKey/listKey/totKey variam.
 async function _omiePaginar(pathApi, call, baseParam, keys, maxPag) {
   const { pag, reg, list, tot } = keys;
-  const out = []; let pagina = 1, totPag = 1;
-  do {
-    const r = await omieChamar(pathApi, call, [Object.assign({}, baseParam, { [pag]: pagina, [reg]: 500 })]);
-    const arr = r[list] || [];
-    out.push(...arr);
-    totPag = Number(r[tot]) || 1;
-    pagina++;
-  } while (pagina <= totPag && pagina <= maxPag);
+  const first = await omieChamar(pathApi, call, [Object.assign({}, baseParam, { [pag]: 1, [reg]: 500 })]);
+  let out = (first[list] || []).slice();
+  const totPag = Math.min(Number(first[tot]) || 1, maxPag);
+  const rest = [];
+  for (let p = 2; p <= totPag; p++) rest.push(p);
+  const LOTE = 8;
+  for (let i = 0; i < rest.length; i += LOTE) {
+    const lote = rest.slice(i, i + LOTE);
+    const res = await Promise.all(lote.map(p =>
+      omieChamar(pathApi, call, [Object.assign({}, baseParam, { [pag]: p, [reg]: 500 })])));
+    res.forEach(r => { out = out.concat(r[list] || []); });
+  }
   return out;
 }
 async function omieProjetosMap() {
@@ -814,6 +819,19 @@ async function montarConciliacaoOmie() {
   return { gerado_em: new Date().toISOString(), projetos_pil: Object.keys(proj.byNome).length,
     processos_ativos: pilSet.size, titulos: Object.keys(titMap).length, baixas: baixas.length, por_processo: por };
 }
+// Estado da conciliação em SEGUNDO PLANO: o cálculo (varrer o extrato do Omie) é lento,
+// então nunca roda dentro do request (evita 504 do nginx). O endpoint dispara o refresh
+// e serve o último resultado pronto; o painel faz polling enquanto estiver 'calculando'.
+const _concState = { data: null, ts: 0, computing: false, erro: null };
+const CONC_TTL = 180000;  // 3 min
+function _concRefresh() {
+  if (_concState.computing) return;
+  _concState.computing = true;
+  montarConciliacaoOmie()
+    .then(d => { _concState.data = d; _concState.ts = Date.now(); _concState.erro = null; })
+    .catch(e => { _concState.erro = e.message || 'Falha ao consultar o Omie.'; })
+    .finally(() => { _concState.computing = false; });
+}
 
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
@@ -863,11 +881,14 @@ const server = http.createServer((req, res) => {
     const cfg = lerConfig();
     if (!cfg.omie_app_key || !cfg.omie_app_secret)
       return json(res, 503, { erro: 'Credenciais Omie não configuradas em pilar-config.json.' });
-    if (/[?&]nocache=1/.test(req.url)) { delete _omieCache.cr; delete _omieCache.mov; }
-    montarConciliacaoOmie()
-      .then(r => json(res, 200, r))
-      .catch(e => json(res, 502, { erro: e.message || 'Falha ao consultar o Omie.' }));
-    return;
+    if (/[?&]nocache=1/.test(req.url)) { delete _omieCache.cr; delete _omieCache.mov; _concState.ts = 0; }
+    const fresco = _concState.data && (Date.now() - _concState.ts < CONC_TTL);
+    if (fresco) return json(res, 200, _concState.data);
+    // Precisa (re)calcular: dispara em 2º plano e responde já.
+    _concRefresh();
+    if (_concState.data) return json(res, 200, Object.assign({ stale: true }, _concState.data));
+    if (_concState.erro) return json(res, 200, { status: 'erro', erro: _concState.erro });
+    return json(res, 200, { status: 'calculando' });
   }
 
   // ── GET /api/dados ─────────────────────────────────────────────────────────

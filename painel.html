@@ -9239,13 +9239,29 @@ function renderConciliacaoOmie() {
     </div>`;
   _concCarregar(false);
 }
+let _concPoll = null;
 function _concCarregar(nocache) {
   const st = document.getElementById('conc-status');
   if (st) st.textContent = 'Consultando o Omie… (pode levar alguns segundos)';
-  fetch('/api/omie/conciliacao' + (nocache ? '?nocache=1' : ''))
-    .then(r => r.json())
-    .then(d => { _concData = d; _renderConciliacao(d); })
-    .catch(e => { if (st) st.textContent = 'Erro ao consultar o Omie: ' + e; });
+  if (_concPoll) { clearTimeout(_concPoll); _concPoll = null; }
+  let tentativas = 0;
+  const bater = (nc) => {
+    fetch('/api/omie/conciliacao' + (nc ? '?nocache=1' : ''))
+      .then(r => r.json())
+      .then(d => {
+        if (d && d.status === 'calculando') {
+          tentativas++;
+          if (st) st.textContent = `Consultando o Omie… (${tentativas})`;
+          if (tentativas <= 20) _concPoll = setTimeout(() => bater(false), 4000);
+          else if (st) st.textContent = 'Demorou demais. Tente recarregar.';
+          return;
+        }
+        if (d && d.status === 'erro') { if (st) st.textContent = 'Erro no Omie: ' + d.erro; return; }
+        _concData = d; _renderConciliacao(d);
+      })
+      .catch(e => { if (st) st.textContent = 'Erro ao consultar o Omie: ' + e; });
+  };
+  bater(nocache);
 }
 function _concJaImportada(proc, omieRef) {
   return (proc.recebimentos_cliente || []).some(r =>
