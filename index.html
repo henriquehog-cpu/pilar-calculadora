@@ -1857,6 +1857,12 @@ function resumoFiscalCorpo(t, cliente = false) {
   // que está no CIF/base dos impostos) e uma linha deduz o FOB → reconcilia com o Custo Final.
   const foc    = t.cobreCambio === false;
   const fobDed = foc ? (t.fobRS || 0) : 0;
+  // FOB e Frete separados (CIF = FOB + Frete) — exibidos antes do CIF no Resumo.
+  const _dolarRf   = t.cifUSD > 0 ? t.cifBRL / t.cifUSD : 0;
+  const _fobBRLrf  = t.fobRS   || 0;
+  const _freteBRLrf = t.freteRS || 0;
+  const _fobUSDrf   = _dolarRf > 0 ? _fobBRLrf   / _dolarRf : 0;
+  const _freteUSDrf = _dolarRf > 0 ? _freteBRLrf / _dolarRf : 0;
   const prepaid  = t.fretePrepaid === true;
   const freteDed = prepaid ? (t.freteRS || 0) : 0;
   const custoBrutoDisp = custoBruto + fobDed + freteDed;
@@ -1897,6 +1903,10 @@ function resumoFiscalCorpo(t, cliente = false) {
 
   return `
         ${titl('Importação' + (reforma ? ' — Reforma 2027 (CBS/IBS)' : '') + (foc ? ' · Remessa gratuita (FOC)' : ''))}
+        ${row('FOB Mercadoria USD',   U(_fobUSDrf))}
+        ${row('FOB Mercadoria R$',    R(_fobBRLrf))}
+        ${row('Frete Internacional USD', U(_freteUSDrf))}
+        ${row('Frete Internacional R$',  R(_freteBRLrf))}
         ${row('CIF Total USD',     U(t.cifUSD))}
         ${row('CIF Total R$',      R(t.cifBRL))}
         ${impImpRows}

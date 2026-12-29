@@ -864,6 +864,13 @@ dedução no `custoImpTotal`, acumula `t.freteRS`/`t.fretePrepaid`, e o Resumo F
 (legada → `'nao'`, diff zero). Validado: prepaid reduz o custo exatamente pelo frete R$ e mantém CIF/II/CBS
 iguais. FOC e prepaid são **independentes** e combináveis (cliente que é exportador: FOB + frete ambos na
 origem → só impostos + serviços entram no custo).
+- **Numerário / Resumo Despachante (dez/2026):** `fcCalcNumerarioItens` (itens que viram o pagamento ao
+  despachante no fluxo de caixa) e `rdNumerarioHTML` (Simulação de Numerário na tela) agora são
+  **reforma-aware** — sob a reforma somam **CBS Importação** (IBS fica informativo, fora do total) em vez
+  de IPI/PIS/COFINS. **BUG corrigido:** antes a CBS-importação ficava de fora do numerário. E quando
+  `frete_prepaid`, o **Frete Internacional não entra no numerário** (o despachante não paga o frete).
+- **Resumo Fiscal (seção 5) e Resumo Despachante:** exibem **FOB Mercadoria** e **Frete Internacional**
+  (USD e R$) antes do CIF Total (CIF = FOB + Frete), para clareza do que compõe a base.
 
 **Modelo tributário no Painel (etapa 2, dez/2026) — `calc.js` + `calc-processo.js` + `painel.html`:**
 espelha a Calculadora. No editor de processo há o select `#np-reforma` (Atual 2026 | Reforma 2027)

@@ -3278,6 +3278,11 @@ function npRenderResumoFiscal(proc, res) {
 
   // Importação
   const cifUSD      = taxa > 0 ? (res.cif_total_brl || 0) / taxa : 0;
+  // FOB e Frete separados (CIF = FOB + Frete). FOB R$ = FOB USD × câmbio; frete = resto do CIF.
+  const _fobUSD   = res.fob_total_usd || 0;
+  const _fobBRL   = _fobUSD * taxa;
+  const _freteBRL = (res.cif_total_brl || 0) - _fobBRL;
+  const _freteUSD = taxa > 0 ? _freteBRL / taxa : 0;
   const despachante = cd.despachante || 0;
   const agente      = (cd.agente_cargas      || 0) * cont;
   const armaz       = (cd.armazenagem        || 0) * cont;
@@ -3322,6 +3327,10 @@ function npRenderResumoFiscal(proc, res) {
       </div>
       <div class="card-bd">
         ${titl('Importação' + (_reforma ? ' — Reforma 2027 (CBS/IBS)' : ''))}
+        ${row('FOB Mercadoria USD',   U(_fobUSD))}
+        ${row('FOB Mercadoria R$',    R(_fobBRL))}
+        ${row('Frete Internacional USD', U(_freteUSD))}
+        ${row('Frete Internacional R$',  R(_freteBRL))}
         ${row('CIF Total USD',     U(cifUSD))}
         ${row('CIF Total R$',      R(res.cif_total_brl))}
         ${row('II',                R(fi.ii))}
@@ -4206,23 +4215,31 @@ function fcCalcNumerarioItens(proc) {
   const cont = calcProc.frete.containers || 1;
   const cambioDI = proc.cambios?.di?.taxa || proc.cambios?.fiscal?.taxa || 0;
   const freteBRL = (calcProc.frete.valor_usd || 0) * cont * cambioDI; // frete total = por-container × containers
+  const _reforma      = !!res.reforma;
+  // Frete prepaid (pago na origem) → não entra no numerário (o despachante não paga o frete).
+  const _fretePrepaid = proc.dados_gerais?.frete_prepaid === true;
 
-  return [
-    { descricao: 'Frete Internacional', valor_reais: freteBRL },
-    { descricao: 'II',                  valor_reais: fi.ii      || 0 },
-    { descricao: 'IPI Importação',      valor_reais: fi.ipi     || 0 },
-    { descricao: 'PIS Importação',      valor_reais: fi.pis     || 0 },
-    { descricao: 'COFINS Importação',   valor_reais: fi.cofins  || 0 },
-    { descricao: 'AFRMM',               valor_reais: fi.afrmm   || 0 },
-    { descricao: 'Siscomex',            valor_reais: fi.siscomex|| 0 },
-    { descricao: 'Dif. Frete Intl',     valor_reais: fi.dif_frete || 0 },
-    { descricao: 'Despachante',         valor_reais: cd.despachante },
-    { descricao: 'Agente de Cargas',    valor_reais: cd.agente_cargas      * cont },
-    { descricao: 'Armazenagem Porto',   valor_reais: cd.armazenagem        * cont },
-    { descricao: 'Capatazia',           valor_reais: cd.capatazia          * cont },
-    { descricao: 'Operador Logístico',  valor_reais: cd.operador_logistico * cont },
-    { descricao: 'Frete Rodoviário',    valor_reais: (cd.frete_rodoviario || 0) * cont }
-  ];
+  const itens = [];
+  if (!_fretePrepaid) itens.push({ descricao: 'Frete Internacional', valor_reais: freteBRL });
+  itens.push({ descricao: 'II', valor_reais: fi.ii || 0 });
+  // Reforma: o desembaraço recolhe CBS-importação (IBS é informativo, não entra). Atual: IPI+PIS+COFINS.
+  if (_reforma) {
+    itens.push({ descricao: 'CBS Importação', valor_reais: fi.cbs || 0 });
+  } else {
+    itens.push({ descricao: 'IPI Importação',    valor_reais: fi.ipi    || 0 });
+    itens.push({ descricao: 'PIS Importação',    valor_reais: fi.pis    || 0 });
+    itens.push({ descricao: 'COFINS Importação', valor_reais: fi.cofins || 0 });
+  }
+  itens.push({ descricao: 'AFRMM',              valor_reais: fi.afrmm     || 0 });
+  itens.push({ descricao: 'Siscomex',           valor_reais: fi.siscomex  || 0 });
+  itens.push({ descricao: 'Dif. Frete Intl',    valor_reais: fi.dif_frete || 0 });
+  itens.push({ descricao: 'Despachante',        valor_reais: cd.despachante });
+  itens.push({ descricao: 'Agente de Cargas',   valor_reais: cd.agente_cargas      * cont });
+  itens.push({ descricao: 'Armazenagem Porto',  valor_reais: cd.armazenagem        * cont });
+  itens.push({ descricao: 'Capatazia',          valor_reais: cd.capatazia          * cont });
+  itens.push({ descricao: 'Operador Logístico', valor_reais: cd.operador_logistico * cont });
+  itens.push({ descricao: 'Frete Rodoviário',   valor_reais: (cd.frete_rodoviario || 0) * cont });
+  return itens;
 }
 
 // Para o carregamento: inicializa _fcNumPag (data/status do que foi salvo) e
@@ -4930,9 +4947,15 @@ function rdNumerarioHTML(proc) {
   const oplog       = cd.operador_logistico * cont;
   const fretRod     = (cd.frete_rodoviario || 0) * cont;
 
+  const _reforma      = !!res.reforma;
+  // Frete prepaid (pago na origem) → NÃO entra no numerário (o despachante não paga o frete).
+  const _fretePrepaid = proc.dados_gerais?.frete_prepaid === true;
+  // Impostos de importação recolhidos no desembaraço: reforma → CBS (IBS é informativo, não entra);
+  // atual → IPI+PIS+COFINS. (BUG corrigido dez/2026: antes a CBS ficava de fora do numerário.)
+  const impImpNum = _reforma ? (fi.cbs || 0) : ((fi.ipi || 0) + (fi.pis || 0) + (fi.cofins || 0));
   const totalNumerario =
-    freteBRL +
-    (fi.ii || 0) + (fi.ipi || 0) + (fi.pis || 0) + (fi.cofins || 0) +
+    (_fretePrepaid ? 0 : freteBRL) +
+    (fi.ii || 0) + impImpNum +
     (fi.afrmm || 0) + (fi.siscomex || 0) + (fi.dif_frete || 0) +
     despachante + agente + armaz + capat + oplog + fretRod;
 
@@ -4945,15 +4968,18 @@ function rdNumerarioHTML(proc) {
     <div class="card" style="margin-top:18px">
       <div class="card-hd tq">💰 Simulação de Numerário</div>
       <div class="card-bd">
-        ${titl('Importação')}
+        ${titl('Importação' + (_reforma ? ' — Reforma 2027 (CBS/IBS)' : ''))}
+        ${row('Frete Internacional' + (_fretePrepaid ? ' (prepaid — pago na origem, fora do numerário)' : ''), `USD ${fmtN(freteUSD, 2)} → R$ ${fmtN(freteBRL, 2)}`, _fretePrepaid ? 'rf-info' : '')}
         ${row('CIF Total USD', U(cifUSD))}
         ${row('CIF Total R$',  R(cifBRL))}
-        ${row('Frete Internacional', `USD ${fmtN(freteUSD, 2)} → R$ ${fmtN(freteBRL, 2)}`)}
         ${sep}
         ${row('II',                R(fi.ii))}
-        ${row('IPI Importação',    R(fi.ipi))}
-        ${row('PIS Importação',    R(fi.pis))}
-        ${row('COFINS Importação', R(fi.cofins))}
+        ${_reforma
+          ? `${row('CBS Importação', R(fi.cbs))}
+             ${row('IBS Importação (0,1% informativo)', R(fi.ibs), 'rf-info')}`
+          : `${row('IPI Importação',    R(fi.ipi))}
+             ${row('PIS Importação',    R(fi.pis))}
+             ${row('COFINS Importação', R(fi.cofins))}`}
         ${row('AFRMM',             R(fi.afrmm))}
         ${row('Siscomex',          R(fi.siscomex))}
         ${row('Dif. Frete Intl',   R(fi.dif_frete))}
