@@ -1116,9 +1116,16 @@ Integração com agentes da xAI (Grok Bot) pelo mesmo padrão da Astrid: o agent
     A lista "Nova Demanda" filtra `fonte!=='grok'` (demandas do Grok só aparecem na tela de pendências).
 
 ### IA da Nova Demanda / documentos
-`POST /api/ia/chat` com `fluxo ∈ {qualificacao, proposta, extracao}`; system prompts em
+`POST /api/ia/chat` com `fluxo ∈ {qualificacao, proposta, extracao, descricao_di}`; system prompts em
 `prompts/*.md`; modelo `claude-sonnet-4-6` via `chamarAnthropic`. Aceita imagens
 (base64, teto ~14MB), rate-limit 20/min. Chave só em `ANTHROPIC_API_KEY` no servidor.
+
+### Descrição DI assistida por IA (Resumo Despachante, dez/2026)
+Na coluna "Descrição DI" de cada item do Resumo Despachante há **✨ Gerar (IA)** e **💾 Salvar no
+banco**. `rdGerarDI(i)` chama `/api/ia/chat` fluxo **`descricao_di`** (prompt `prompts/descricao_di.md`)
+passando a descrição do produto + NCM + até 3 exemplos do banco (p/ estilo); preenche o campo, **não
+grava**. Você revisa e `rdSalvarDI(i)` grava em `pilar_descricoes_di[codigo]` (sync p/ servidor).
+Assim a descrição é reaproveitada por código nos próximos processos. Nada vai ao banco sem seu OK.
 
 ---
 

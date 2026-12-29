@@ -431,6 +431,7 @@ function mergeFatiaPorId(req, res, chave, label) {
 function lerPromptFluxo(fluxo) {
   const arquivo = fluxo === 'qualificacao' ? 'qualificacao.md'
                 : fluxo === 'extracao'     ? 'extracao.md'
+                : fluxo === 'descricao_di' ? 'descricao_di.md'
                 : 'proposta.md';
   try { return fs.readFileSync(path.join(PROMPTS_DIR, arquivo), 'utf8'); }
   catch { return null; }
@@ -1421,8 +1422,8 @@ const server = http.createServer((req, res) => {
       const fluxo     = body && body.fluxo;
       const mensagens = body && body.mensagens;
 
-      if (fluxo !== 'qualificacao' && fluxo !== 'proposta' && fluxo !== 'extracao')
-        return json(res, 400, { erro: 'fluxo inválido (use "qualificacao", "proposta" ou "extracao")' });
+      if (fluxo !== 'qualificacao' && fluxo !== 'proposta' && fluxo !== 'extracao' && fluxo !== 'descricao_di')
+        return json(res, 400, { erro: 'fluxo inválido (use "qualificacao", "proposta", "extracao" ou "descricao_di")' });
       if (!Array.isArray(mensagens) || mensagens.length === 0)
         return json(res, 400, { erro: 'mensagens deve ser um array não vazio' });
       for (const m of mensagens) {

@@ -4573,7 +4573,11 @@ function rdSelecionarProcesso(id) {
       <td style="font-family:monospace;font-size:11px;font-weight:700;color:var(--cinza);white-space:nowrap">${it.codigo||'—'}</td>
       <td>${it.descricao||'—'}</td>
       <td><input id="di-${i}" value="${esc(descDI)}" placeholder="Descrição para DI/DUIMP"
-        style="width:100%;padding:4px 6px;border:1px solid var(--border);border-radius:3px;font-size:12px"></td>
+        style="width:100%;padding:4px 6px;border:1px solid var(--border);border-radius:3px;font-size:12px">
+        <div style="display:flex;gap:6px;margin-top:4px">
+          <button type="button" id="di-ia-${i}" onclick="rdGerarDI(${i})" title="Gerar descrição DI com IA (base: descrição + NCM)" style="background:rgba(0,188,212,.12);border:1px solid var(--turquesa);color:var(--turquesa-dark);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer">✨ Gerar (IA)</button>
+          <button type="button" onclick="rdSalvarDI(${i})" title="Salvar esta descrição no Banco de Descrições DI (por código)" style="background:none;border:1px solid var(--border);color:var(--cinza);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer">💾 Salvar no banco</button>
+        </div></td>
       <td style="font-family:monospace;font-size:11px">${it.ncm||'—'}</td>
       <td style="text-align:right">${fmtN(it.quantidade,0)}</td>
       <td>${it.unidade||'PC'}</td>
@@ -4605,10 +4609,53 @@ function rdSelecionarProcesso(id) {
         </table>
       </div>
       <div style="padding:10px 16px;font-size:12px;color:var(--cinza-med);background:var(--cinza-light)">
-        ✎ Edite a coluna "Descrição DI" antes de gerar o arquivo. As edições não afetam o banco de descrições.
+        ✎ Edite a "Descrição DI" antes de gerar o arquivo. Use <strong>✨ Gerar (IA)</strong> para rascunhar com base na descrição + NCM, revise, e <strong>💾 Salvar no banco</strong> para guardar por código (reaproveita nos próximos processos).
       </div>
     </div>
     ${rdNumerarioHTML(_rdProcesso)}`;
+}
+
+// Gera a descrição de DI/DUIMP com IA (fluxo 'descricao_di'), com base na descrição do
+// produto + NCM (e exemplos do banco p/ estilo). SÓ preenche o campo — não grava no banco.
+async function rdGerarDI(i) {
+  if (!_rdProcesso) return;
+  const it  = (_rdProcesso.itens || [])[i];
+  const inp = document.getElementById('di-' + i);
+  const btn = document.getElementById('di-ia-' + i);
+  if (!it || !inp) return;
+  if (!it.descricao && !it.codigo) { toast('Item sem descrição/NCM para a IA.'); return; }
+  const banco = JSON.parse(localStorage.getItem('pilar_descricoes_di') || '{}');
+  const exemplos = Object.values(banco).slice(0, 3).map(d => '• ' + d).join('\n');
+  const msg = `Produto: ${it.descricao || it.codigo}\nNCM: ${it.ncm || '(não informado)'}\nCódigo: ${it.codigo || ''}`
+    + (exemplos ? `\n\nExemplos de descrições DI já cadastradas (siga o estilo):\n${exemplos}` : '')
+    + `\n\nGere a descrição para DI/DUIMP deste produto.`;
+  if (btn) { btn.disabled = true; btn.textContent = '… gerando'; }
+  try {
+    const r = await fetch('/api/ia/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fluxo: 'descricao_di', mensagens: [{ role: 'user', content: msg }] })
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || data.erro) { toast('IA: ' + (data.erro || 'falha ao gerar')); }
+    else if (data.texto) { inp.value = String(data.texto).trim(); toast('✨ Descrição gerada — revise e clique em Salvar no banco.'); }
+    else { toast('IA não retornou texto.'); }
+  } catch { toast('Falha ao chamar a IA.'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = '✨ Gerar (IA)'; } }
+}
+// Salva a descrição DI editada no Banco de Descrições DI (por código). Só com seu OK.
+function rdSalvarDI(i) {
+  if (!_rdProcesso) return;
+  const it  = (_rdProcesso.itens || [])[i];
+  const inp = document.getElementById('di-' + i);
+  if (!it || !inp) return;
+  const cod = (it.codigo || '').trim();
+  if (!cod) { toast('Item sem código — não dá para salvar no banco.'); return; }
+  const txt = (inp.value || '').trim();
+  if (!txt) { toast('Descrição vazia.'); return; }
+  const banco = JSON.parse(localStorage.getItem('pilar_descricoes_di') || '{}');
+  banco[cod] = txt;
+  localStorage.setItem('pilar_descricoes_di', JSON.stringify(banco)); // cache + sync p/ servidor
+  toast(`✓ Descrição DI salva no banco para ${cod}`);
 }
 
 // Monta um proc pronto para npCalcResultado a partir do processo salvo
