@@ -626,9 +626,12 @@ vazias; `'tudo'` re-deriva as derivadas. Âncoras nunca mudam (`data_pedido`,
 - **Operacional** (`_derivarOperacional`, muta `dados_gerais`): `prev_embarque` = âncora
   ou `d0+50`; `prev_chegada_porto` = embarque+40; `prev_chegada_cliente` = porto+15.
 - **Pagamentos** (`_derivarCaixa`): última parcela `d0+60`, anteriores `d0+2`.
-- **Recebimentos** (`_derivarCaixa`): o **"saldo" é POR CLIENTE** — a **última parcela de
-  CADA grupo de cliente** = `prev_chegada_porto − 20` ("saldo até 20 dias antes do
-  desembarque"); sem porto → fallback `d0+70`. Demais parcelas do grupo (sinal/
+- **Recebimentos** (`_derivarCaixa`): **a prazo APÓS ATRACAÇÃO (dez/2026)** — se o processo tem
+  `dados_gerais.receb_dias_apos_atracacao` (N > 0) e `prev_chegada_porto`, cada parcela cai em
+  `porto + N × ordem` (1ª `+N`, 2ª `+2N`, …). Campo `#np-receb-dias` em Dados Gerais; `onchange`
+  `npReceberDiasChange` re-deriva só os recebimentos previstos na hora. **Sem o campo (0/vazio)** cai
+  na regra antiga: o **"saldo" POR CLIENTE** — a **última parcela de CADA grupo de cliente** =
+  `prev_chegada_porto − 20`; sem porto → fallback `d0+70`; demais parcelas do grupo (sinal/
   intermediárias) = `d0+10`. Agrupamento por `(r.cliente||'').trim()` (parcelas
   "todos"/cliente vazio = grupo próprio), o **mesmo** critério de `fcAtualizarFootRec`/
   `fcRedistribuirRecebimentos`. Assim os saldos de **todos** os clientes acompanham o

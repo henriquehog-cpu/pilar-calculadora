@@ -1458,6 +1458,7 @@ function renderNovoProcesso(proc, seed) {
   const _cbsProc     = (g.cbs_pct != null ? Number(g.cbs_pct) * 100 : 10.5);
   const _produtoManual = g.produto_manual || '';  // override manual do produto (vazio = auto pela descrição)
   const _cobreProc = g.cobre_cambio !== false;     // cobertura cambial (default true; false = FOC)
+  const _rebDias   = (g.receb_dias_apos_atracacao != null) ? g.receb_dias_apos_atracacao : ''; // recebimento: dias após atracação
   _npNfSeq   = (base?.notasFiscais || []).length; // ids das linhas novas começam após as existentes
   const inco = g.incoterm || 'FOB';
   const titulo    = proc ? 'Editar Processo' : 'Novo Processo';
@@ -1542,6 +1543,10 @@ function renderNovoProcesso(proc, seed) {
                 <option value="nao"${!_cobreProc ? ' selected' : ''}>Não cobre câmbio (FOC / remessa gratuita)</option>
               </select>
               <span class="note" style="font-size:11px;color:var(--cinza-med)">FOC: o FOB sai do custo (não foi pago), mas continua na base dos impostos; e não entra no pagamento ao fornecedor.</span>
+            </div>
+            <div class="field" style="margin-top:8px"><label>Recebimento — dias após atracação</label>
+              <input type="number" id="np-receb-dias" value="${_rebDias}" step="1" min="0" placeholder="ex.: 30" onchange="npReceberDiasChange()">
+              <span class="note" style="font-size:11px;color:var(--cinza-med)">Prazo do cliente contado da chegada ao porto. Em branco/0 = regra antiga (data do pedido). Com valor, as parcelas caem em atracação + N, 2N, 3N…</span>
             </div>
           </div>
           <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--cinza-light)">
@@ -2471,7 +2476,8 @@ function npSalvar() {
       reforma:              (val('np-reforma') === 'reforma') ? 'reforma' : 'atual',
       cbs_pct:              (parseFloat(val('np-cbs')) || 10.5) / 100,
       produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim(),
-      cobre_cambio:         (val('np-cobre-cambio') !== 'nao')
+      cobre_cambio:         (val('np-cobre-cambio') !== 'nao'),
+      receb_dias_apos_atracacao: parseInt(val('np-receb-dias'), 10) || 0
     },
     cambios: {
       di:      { taxa: parseFloat(val('np-cambio-di'))      || 0 },
@@ -2623,7 +2629,7 @@ function npDerivarDatas(modo) {
 
   // Caixa: parcelas + numerário (data_realizada nunca tocado). Âncora do saldo/
   // numerário = prev_chegada_porto já derivado (g), com fallback d0+70 / d0+86.
-  _derivarCaixa(_fcPagamentos, _fcRecebimentos, d0, modo, g.prev_chegada_porto);
+  _derivarCaixa(_fcPagamentos, _fcRecebimentos, d0, modo, g.prev_chegada_porto, parseInt(val('np-receb-dias'), 10) || 0);
   if (_fcNumPag.status !== 'pago' && (modo === 'tudo' || _fcVazia(_fcNumPag.data_prevista)))
     _fcNumPag.data_prevista = _fcVazia(g.prev_chegada_porto) ? addDias(d0, 86) : addDias(g.prev_chegada_porto, -5);
   fcRenderPagamentos();
@@ -2644,6 +2650,20 @@ function npDerivarDatas(modo) {
   toast((modo === 'tudo' ? 'Datas recalculadas (estimadas).' : 'Datas vazias preenchidas (estimadas).')
     + (saldosTxt ? ` Saldo(s): ${saldosTxt}.` : '')
     + ' Revise e clique Salvar Alterações.');
+}
+
+// Mudou o prazo "dias após atracação": re-deriva SÓ os recebimentos previstos (não toca
+// pagamentos/numerário nem parcelas já recebidas). Em branco/0 não mexe.
+function npReceberDiasChange() {
+  const porto = val('np-porto');
+  const n = parseInt(val('np-receb-dias'), 10) || 0;
+  if (!n || _fcVazia(porto)) { return; }
+  _fcRecebimentos.forEach((r, i) => {
+    if (r.status === 'recebido') return;
+    r.data_prevista = addDias(porto, n * (i + 1));
+  });
+  fcRenderRecebimentos();
+  toast(`Recebimentos recalculados: atracação + ${n}, ${2 * n}, ${3 * n}… dias.`);
 }
 
 // ── Modal de cadastro de alíquotas ─────────────────────────────────────────
@@ -2982,7 +3002,8 @@ function npBuildProcessoAtual() {
       reforma:              (val('np-reforma') === 'reforma') ? 'reforma' : 'atual',
       cbs_pct:              (parseFloat(val('np-cbs')) || 10.5) / 100,
       produto_manual:       (document.getElementById('np-produto-manual')?.value || '').trim(),
-      cobre_cambio:         (val('np-cobre-cambio') !== 'nao')
+      cobre_cambio:         (val('np-cobre-cambio') !== 'nao'),
+      receb_dias_apos_atracacao: parseInt(val('np-receb-dias'), 10) || 0
     },
     cambios: {
       di:      { taxa: parseFloat(val('np-cambio-di'))      || 0 },
@@ -4209,7 +4230,7 @@ const _fcFinalizado = st => st === 'pago' || st === 'recebido';
 // saldos de TODOS os clientes acompanham o embarque, não só a última linha global.
 // Nunca toca data_realizada nem re-deriva parcela finalizada (_fcFinalizado).
 // 'vazios' só completa vazias; 'tudo' re-deriva as data_prevista derivadas.
-function _derivarCaixa(pags, recs, d0, modo, porto) {
+function _derivarCaixa(pags, recs, d0, modo, porto, recebDias) {
   if (!d0) return;
   const tudo = modo === 'tudo';
   const np = (pags || []).length;
@@ -4217,16 +4238,24 @@ function _derivarCaixa(pags, recs, d0, modo, porto) {
     if (_fcFinalizado(p.status)) return;
     if (tudo || _fcVazia(p.data_prevista)) p.data_prevista = addDias(d0, i === np - 1 ? 60 : 2);
   });
+  // RECEBIMENTO a prazo APÓS ATRACAÇÃO: se houver "dias após atracação" (recebDias > 0) e
+  // porto, cada parcela cai em porto + recebDias × ordem (1ª em +N, 2ª em +2N, …).
+  const nDias = Number(recebDias) || 0;
+  const porAtracacao = nDias > 0 && !_fcVazia(porto);
   // Índice da última parcela de cada grupo de cliente (= saldo daquele cliente).
   const ultimoDoGrupo = {};
   (recs || []).forEach((r, i) => { ultimoDoGrupo[(r.cliente || '').trim()] = i; });
   (recs || []).forEach((r, i) => {
     if (_fcFinalizado(r.status)) return;
     if (tudo || _fcVazia(r.data_prevista)) {
-      const ehSaldo = i === ultimoDoGrupo[(r.cliente || '').trim()];
-      r.data_prevista = (ehSaldo && !_fcVazia(porto))
-        ? addDias(porto, -20)                    // saldo do cliente: 20 dias antes do desembarque
-        : addDias(d0, ehSaldo ? 70 : 10);        // fallback saldo sem porto → d0+70; demais → d0+10
+      if (porAtracacao) {
+        r.data_prevista = addDias(porto, nDias * (i + 1));   // a prazo após atracação, escalonado
+      } else {
+        const ehSaldo = i === ultimoDoGrupo[(r.cliente || '').trim()];
+        r.data_prevista = (ehSaldo && !_fcVazia(porto))
+          ? addDias(porto, -20)                    // saldo do cliente: 20 dias antes do desembarque
+          : addDias(d0, ehSaldo ? 70 : 10);        // fallback saldo sem porto → d0+70; demais → d0+10
+      }
     }
   });
 }
@@ -4240,7 +4269,7 @@ function derivarDatasProcesso(proc, modo) {
   if (!d0) return false;
   _derivarOperacional(g, d0, modo);
   const porto = g.prev_chegada_porto;   // já derivado por _derivarOperacional
-  _derivarCaixa(proc.pagamentos_fornecedor, proc.recebimentos_cliente, d0, modo, porto);
+  _derivarCaixa(proc.pagamentos_fornecedor, proc.recebimentos_cliente, d0, modo, porto, Number(g.receb_dias_apos_atracacao) || 0);
   const tudo = modo === 'tudo';
   (proc.numerario_despachante || []).forEach(n => {
     if (n.status === 'pago') return;
