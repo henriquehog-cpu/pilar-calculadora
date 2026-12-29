@@ -7,6 +7,7 @@
  *   node tools/omie-sample.js receber         # ListarContasReceber  (financas/contareceber/)
  *   node tools/omie-sample.js movimentos      # ListarMovimentos     (financas/mf/)
  *   node tools/omie-sample.js clientes        # ListarClientes       (geral/clientes/)
+ *   node tools/omie-sample.js projetos        # ListarProjetos       (geral/projetos/)
  *
  * Imprime os primeiros registros (truncado) só pra inspecionar a ESTRUTURA dos campos.
  */
@@ -29,6 +30,8 @@ const RECEITAS = {
                 param: [{ nPagina: 1, nRegPorPagina: 3 }] },
   clientes:   { path: '/api/v1/geral/clientes/',        call: 'ListarClientes',
                 param: [{ pagina: 1, registros_por_pagina: 3, apenas_importado_api: 'N' }] },
+  projetos:   { path: '/api/v1/geral/projetos/',        call: 'ListarProjetos',
+                param: [{ pagina: 1, registros_por_pagina: 5 }] },
 };
 
 const which = (process.argv[2] || 'receber').toLowerCase();
