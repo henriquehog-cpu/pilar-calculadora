@@ -9049,11 +9049,24 @@ function _grokNotasPendentes() {
 function _grokDemandasPendentes() {
   return _demandas().filter(d => d && d.fonte === 'grok' && d.status === 'pendente');
 }
+// Baixas pendentes (achatadas: uma por baixa, com o processo e seus recebimentos p/ o
+// humano escolher a qual parcela anexar na aprovação).
+function _grokBaixasPendentes() {
+  const out = [];
+  JSON.parse(localStorage.getItem('pilar_processos') || '[]').forEach(p => {
+    (p.baixas_pendentes || []).forEach(b => {
+      if (b && b.status === 'pendente')
+        out.push({ numero: p.numero, cliente: (p.dados_gerais || {}).cliente || '',
+                   recebimentos: p.recebimentos_cliente || [], baixa: b });
+    });
+  });
+  return out;
+}
 // Badge no menu: total de itens pendentes. Chamado em cada navegação e após decisões.
 function atualizarBadgeGrok() {
   const el = document.getElementById('grok-badge');
   if (!el) return;
-  const n = _grokNotasPendentes().length + _grokDemandasPendentes().length;
+  const n = _grokNotasPendentes().length + _grokDemandasPendentes().length + _grokBaixasPendentes().length;
   if (n > 0) { el.textContent = n; el.style.display = ''; } else { el.style.display = 'none'; }
 }
 // Entrada da rota: garante demandas frescas do servidor e então desenha.
@@ -9062,10 +9075,12 @@ function renderGrokPendencias() {
     .then(_renderGrokPendencias).catch(_renderGrokPendencias);
 }
 function _renderGrokPendencias() {
-  const notas = _grokNotasPendentes();
-  const dem   = _grokDemandasPendentes();
+  const notas  = _grokNotasPendentes();
+  const dem    = _grokDemandasPendentes();
+  const baixas = _grokBaixasPendentes();
   atualizarBadgeGrok();
   const fmtDt = iso => { try { return new Date(iso).toLocaleString('pt-BR'); } catch { return ''; } };
+  const fmtDia = iso => { try { const [a,b,c]=iso.split('-'); return `${c}/${b}/${a}`; } catch { return iso||''; } };
 
   const notasHtml = notas.length ? notas.map(x => `
     <div class="card" style="margin-bottom:10px;padding:14px">
@@ -9093,13 +9108,43 @@ function _renderGrokPendencias() {
       </div>
     </div>`).join('') : '<div style="color:var(--cinza-med);font-size:13px">Nenhuma demanda pendente.</div>';
 
+  const baixasHtml = baixas.length ? baixas.map(x => {
+    const recs = x.recebimentos;
+    const opts = recs.length
+      ? recs.map((r, idx) => {
+          const jaRec = (Array.isArray(r.baixas) ? r.baixas : []).reduce((s,b)=>s+(Number(b.valor_reais)||0),0);
+          const saldo = (r.valor_reais || 0) - jaRec;
+          return `<option value="${idx}">${_grokEsc(r.descricao || ('Parcela '+(idx+1)))}${r.cliente?' — '+_grokEsc(r.cliente):''} · R$ ${fmtN(r.valor_reais)}${saldo>0.005?` (falta R$ ${fmtN(saldo)})`:' (quitado)'}</option>`;
+        }).join('')
+      : '';
+    const selId = `grok-bx-rec-${_grokEsc(x.baixa.id)}`;
+    return `
+    <div class="card" style="margin-bottom:10px;padding:14px">
+      <div style="font-size:12px;color:var(--cinza-med);margin-bottom:6px">
+        <strong>${_grokEsc(x.numero)}</strong> · ${_grokEsc(x.cliente)} · ${fmtDt(x.baixa.criado_em)}
+      </div>
+      <div style="margin-bottom:8px">Baixa de <strong>R$ ${fmtN(x.baixa.valor)}</strong> em <strong>${fmtDia(x.baixa.data)}</strong>${x.baixa.observacao?` · ${_grokEsc(x.baixa.observacao)}`:''}</div>
+      ${recs.length
+        ? `<div style="margin-bottom:10px"><label style="font-size:12px;color:var(--cinza-med)">Anexar ao recebimento:</label><br>
+            <select id="${selId}" style="min-width:320px;padding:5px 8px;margin-top:3px">${opts}</select></div>`
+        : `<div style="margin-bottom:10px;color:#C62828;font-size:12px">Este processo não tem recebimentos cadastrados — abra o processo e crie o recebimento antes de aprovar.</div>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${recs.length ? `<button class="btn btn-s" style="background:#2E7D32;color:#fff" onclick="grokDecidirBaixa('${_grokEsc(x.numero)}','${_grokEsc(x.baixa.id)}','aprovada', document.getElementById('${selId}').value)">✓ Aprovar</button>` : ''}
+        <button class="btn btn-s" style="background:#C62828;color:#fff" onclick="grokDecidirBaixa('${_grokEsc(x.numero)}','${_grokEsc(x.baixa.id)}','rejeitada')">✕ Rejeitar</button>
+        <button class="btn btn-s" onclick="location.hash='#/processo/'+encodeURIComponent('${_grokEsc(x.numero)}')">Abrir processo</button>
+      </div>
+    </div>`;
+  }).join('') : '<div style="color:var(--cinza-med);font-size:13px">Nenhuma baixa pendente.</div>';
+
   document.getElementById('vc').innerHTML = `
     <div style="max-width:860px">
       <h2 style="margin:0 0 4px">🤖 Pendências do Grok</h2>
       <p style="color:var(--cinza-med);font-size:13px;margin:0 0 18px">
         O que o agente Grok propôs. Nada vale até você <strong>aprovar</strong>. Rejeitar descarta o item.
       </p>
-      <h3 style="margin:0 0 8px">Notas de pesquisa <span style="color:var(--cinza-med);font-weight:400">(${notas.length})</span></h3>
+      <h3 style="margin:0 0 8px">Baixas (pagamentos do cliente) <span style="color:var(--cinza-med);font-weight:400">(${baixas.length})</span></h3>
+      ${baixasHtml}
+      <h3 style="margin:22px 0 8px">Notas de pesquisa <span style="color:var(--cinza-med);font-weight:400">(${notas.length})</span></h3>
       ${notasHtml}
       <h3 style="margin:22px 0 8px">Demandas sugeridas <span style="color:var(--cinza-med);font-weight:400">(${dem.length})</span></h3>
       ${demHtml}
@@ -9118,6 +9163,42 @@ function grokDecidirNota(numero, notaId, novoStatus) {
   localStorage.setItem('pilar_processos', JSON.stringify(todos)); // cache + hook de sync
   _apiSalvarProcessos(todos);                                     // MERGE /api/processos
   toast(novoStatus === 'aprovada' ? '✓ Nota aprovada.' : '✕ Nota rejeitada.');
+  _renderGrokPendencias();
+}
+// Decisão sobre uma BAIXA pendente: aprovar = anexa ao recebimento escolhido (baixas[])
+// e recalcula o status derivado; rejeitar = descarta. Sempre marca a pendência decidida.
+function grokDecidirBaixa(numero, baixaId, novoStatus, recebIdx) {
+  const todos = JSON.parse(localStorage.getItem('pilar_processos') || '[]');
+  const p = todos.find(x => String(x.numero) === String(numero));
+  if (!p || !Array.isArray(p.baixas_pendentes)) return;
+  const b = p.baixas_pendentes.find(x => String(x.id) === String(baixaId));
+  if (!b) return;
+
+  if (novoStatus === 'aprovada') {
+    const recs = p.recebimentos_cliente || [];
+    const idx  = parseInt(recebIdx, 10);
+    const r = recs[idx];
+    if (!r) { toast('Escolha um recebimento válido.'); return; }
+    if (!Array.isArray(r.baixas)) r.baixas = [];
+    r.baixas.push({ id: Date.now(), data: b.data, valor_reais: Number(b.valor) || 0 });
+    // status derivado (mesma regra de fcSyncStatusBaixas)
+    const recebido = r.baixas.reduce((s, x) => s + (Number(x.valor_reais) || 0), 0);
+    const total = r.valor_reais || 0;
+    if (total > 0 && recebido >= total - 0.005) {
+      r.status = 'recebido';
+      const comData = r.baixas.filter(x => x.data).sort((a, c) => a.data < c.data ? 1 : -1);
+      r.data_realizada = comData.length ? comData[0].data : null;
+    } else {
+      r.status = 'parcial';
+      r.data_realizada = null;
+    }
+  }
+  b.status = novoStatus;
+  b.decidido_em = new Date().toISOString();
+  p.atualizado_em = new Date().toISOString();
+  localStorage.setItem('pilar_processos', JSON.stringify(todos)); // cache + hook de sync
+  _apiSalvarProcessos(todos);                                     // MERGE /api/processos
+  toast(novoStatus === 'aprovada' ? '✓ Baixa aplicada ao recebimento.' : '✕ Baixa rejeitada.');
   _renderGrokPendencias();
 }
 // Decisão sobre uma DEMANDA do Grok: grava status (merge por id em /api/demandas).

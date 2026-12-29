@@ -663,6 +663,39 @@ function grokAbrirDemanda(params, req) {
   return { ok: true, demanda_id: dem.id, status: 'pendente' };
 }
 
+// Normaliza data de baixa p/ aaaa-mm-dd (aceita aaaa-mm-dd ou dd/mm/aaaa; vazio = hoje).
+function _normBaixaData(s) {
+  s = String(s == null ? '' : s).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  return new Date().toISOString().slice(0, 10);
+}
+// Registra uma BAIXA (pagamento parcial do cliente) PENDENTE num processo. Entra em
+// proc.baixas_pendentes[] como fonte=grok/status=pendente e só vira baixa de verdade
+// após o humano aprovar no painel (onde escolhe a qual recebimento anexar). Não toca
+// recebimentos nem nenhum outro campo até a aprovação.
+function grokRegistrarBaixa(params, req) {
+  const num   = String(params && params.processo != null ? params.processo : '').trim();
+  const valor = Number(params && params.valor);
+  const data  = _normBaixaData(params && params.data);
+  const obs   = params && params.observacao ? String(params.observacao).trim().slice(0, 200) : '';
+  if (!num)            return { erro: 'Informe o número do processo (ex.: PIL-009-2026).' };
+  if (!(valor > 0))    return { erro: 'Informe um valor de baixa maior que zero (em R$).' };
+  const dados = lerDados();
+  const proc  = dados.pilar_processos.find(p => String(p.numero) === num);
+  if (!proc) return { erro: `Processo ${num} não encontrado.` };
+  if (!Array.isArray(proc.baixas_pendentes)) proc.baixas_pendentes = [];
+  const bx = { id: _grokId('bx'), valor: Math.round(valor * 100) / 100, data, observacao: obs,
+               fonte: 'grok', status: 'pendente', criado_em: new Date().toISOString() };
+  const antes = JSON.parse(JSON.stringify(dados.pilar_processos));
+  proc.baixas_pendentes.push(bx);
+  proc.atualizado_em = new Date().toISOString();
+  salvarDados(dados);
+  logGravacao(req, 'pilar_processos', antes, dados.pilar_processos, { modo: 'grok_baixa', processo: num });
+  return { ok: true, baixa_id: bx.id, processo: num, valor: bx.valor, data: bx.data, status: 'pendente' };
+}
+
 const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
 
@@ -1338,6 +1371,7 @@ const server = http.createServer((req, res) => {
   // sem afetar a leitura). Duas tools, ambas append-only e nascendo "pendente":
   //   • anexar_nota_pesquisa(processo, texto)
   //   • abrir_demanda(titulo, descricao?, cliente?)
+  //   • registrar_baixa(processo, valor, data?, observacao?)  → baixas_pendentes[]
   // Rate limit + tamanho máx. aplicados. Stateless; responde application/json.
   if (url === '/api/grok/acoes') {
     const st = grokWriteAuthStatus(req);
@@ -1367,6 +1401,14 @@ const server = http.createServer((req, res) => {
             descricao: { type: 'string', description: `Descrição (máx. ${GROK_DEMANDA_MAX} caracteres)` },
             cliente:   { type: 'string', description: 'Cliente relacionado (opcional)' },
           }, required: ['titulo'], additionalProperties: false } },
+        { name: 'registrar_baixa',
+          description: 'Registra uma BAIXA (pagamento PARCIAL ou total recebido do cliente) num processo da PILAR. Entra como PENDENTE e só vale após aprovação humana no painel (onde se escolhe a qual recebimento anexar). Use quando souber que o cliente pagou um valor numa data (ex.: "RAMOS pagou R$5.000 hoje no PIL-027-2026"). Não altera custos, datas operacionais nem itens.',
+          inputSchema: { type: 'object', properties: {
+            processo:   { type: 'string', description: 'Número do processo, ex.: PIL-027-2026' },
+            valor:      { type: 'number', description: 'Valor recebido em R$ (ex.: 5000.00)' },
+            data:       { type: 'string', description: 'Data do pagamento (aaaa-mm-dd ou dd/mm/aaaa). Vazio = hoje.' },
+            observacao: { type: 'string', description: 'Observação opcional (ex.: "2ª parcela", banco)' },
+          }, required: ['processo', 'valor'], additionalProperties: false } },
       ];
       const toolResult = (obj) => {
         const isErr = !!(obj && obj.erro);
@@ -1384,13 +1426,13 @@ const server = http.createServer((req, res) => {
         if (method === 'tools/call') {
           const nome = m.params && m.params.name;
           const args = (m.params && m.params.arguments) || {};
-          if (nome !== 'anexar_nota_pesquisa' && nome !== 'abrir_demanda') {
+          if (nome !== 'anexar_nota_pesquisa' && nome !== 'abrir_demanda' && nome !== 'registrar_baixa') {
             return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Ferramenta desconhecida: ' + nome } };
           }
           if (!grokRateOk()) return { jsonrpc: '2.0', id, result: toolResult({ erro: `Limite de escrita atingido (${GROK_WRITE_LIMIT}/min). Tente novamente em instantes.` }) };
-          const out = (nome === 'anexar_nota_pesquisa')
-            ? grokAppendNota(args.processo, args.texto, req)
-            : grokAbrirDemanda(args, req);
+          const out = (nome === 'anexar_nota_pesquisa') ? grokAppendNota(args.processo, args.texto, req)
+                    : (nome === 'registrar_baixa')      ? grokRegistrarBaixa(args, req)
+                    :                                     grokAbrirDemanda(args, req);
           return { jsonrpc: '2.0', id, result: toolResult(out) };
         }
         if (method === 'ping') return { jsonrpc: '2.0', id, result: {} };

@@ -1121,10 +1121,12 @@ Integração com agentes da xAI (Grok Bot) pelo mesmo padrão da Astrid: o agent
   - Ambos expõem só o operacional dos processos ativos (sem custo/FOB/margem/imposto/câmbio), via
     `montarBriefingGrok()`. `grok-briefing.openapi.yaml` documenta o REST (não é o que o Grok consome).
 - **Fase 2 (implementada, dez/2026) — escrita com aprovação humana:** 2º conector do Grok ("ações")
-  aponta p/ `POST /api/grok/acoes` (MCP de escrita) com `GROK_WRITE_TOKEN` próprio. Duas tools,
-  ambas **append-only e nascendo `pendente`**: `anexar_nota_pesquisa` (→ `proc.notas_grok[]`) e
-  `abrir_demanda` (→ `pilar_demandas` com `fonte:grok`). **Divisão de raias:** Astrid escreve
-  operacional/financeiro (`dados_gerais`, fatias financeiras); Grok escreve só nota/demanda. Sem
+  aponta p/ `POST /api/grok/acoes` (MCP de escrita) com `GROK_WRITE_TOKEN` próprio. **Três tools**,
+  todas **append-only e nascendo `pendente`**: `anexar_nota_pesquisa` (→ `proc.notas_grok[]`),
+  `abrir_demanda` (→ `pilar_demandas` com `fonte:grok`) e `registrar_baixa(processo, valor, data?,
+  observacao?)` (→ `proc.baixas_pendentes[]`, helper `grokRegistrarBaixa`; data normalizada por
+  `_normBaixaData`, aceita aaaa-mm-dd ou dd/mm/aaaa, vazio=hoje). **Divisão de raias:** Astrid escreve
+  operacional/financeiro (`dados_gerais`, fatias financeiras); Grok escreve só nota/demanda/baixa. Sem
   sobreposição.
   - **Controle:** token de escrita separado (revogável só a escrita), rate limit + tamanho, tudo
     logado. Nada vale até aprovação humana.
@@ -1134,6 +1136,11 @@ Integração com agentes da xAI (Grok Bot) pelo mesmo padrão da Astrid: o agent
     (`grokDecidirNota` → merge em `/api/processos`; `grokDecidirDemanda` → merge em `/api/demandas`).
     Status vira `aprovada`/`rejeitada` + `decidido_em`. Texto externo é escapado com `_grokEsc`.
     A lista "Nova Demanda" filtra `fonte!=='grok'` (demandas do Grok só aparecem na tela de pendências).
+    - **Baixas pendentes** (`_grokBaixasPendentes`, seção no topo da tela): cada baixa mostra
+      processo/valor/data e um **dropdown dos recebimentos do processo**; aprovar (`grokDecidirBaixa`)
+      anexa `{data, valor_reais}` ao `recebimentos_cliente[idx].baixas[]` escolhido e recalcula o
+      status derivado (mesma regra de `fcSyncStatusBaixas`), depois merge em `/api/processos`; rejeitar
+      só marca a pendência. Processo sem recebimentos → aprovação bloqueada (cria o recebimento antes).
 
 ### IA da Nova Demanda / documentos
 `POST /api/ia/chat` com `fluxo ∈ {qualificacao, proposta, extracao, descricao_di}`; system prompts em
