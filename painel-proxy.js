@@ -702,7 +702,8 @@ function grokRegistrarBaixa(params, req) {
 // ListarMovimentos (extrato) — é o único lugar com data+valor de cada pagamento
 // (o detalhe do título vem sem baixas). Casamento: título → codigo_projeto →
 // nome do projeto (PIL-xxx) → processo. Tudo em cache curto (Omie tem rate limit).
-function omieChamar(pathApi, call, param) {
+const _sleep = ms => new Promise(r => setTimeout(r, ms));
+function _omieReq(pathApi, call, param) {
   return new Promise((resolve, reject) => {
     const cfg = lerConfig();
     if (!cfg.omie_app_key || !cfg.omie_app_secret) return reject(new Error('Credenciais Omie não configuradas.'));
@@ -713,7 +714,7 @@ function omieChamar(pathApi, call, param) {
       let d = ''; rs.on('data', c => d += c);
       rs.on('end', () => {
         let j; try { j = JSON.parse(d); } catch { return reject(new Error('Resposta Omie inválida.')); }
-        if (j && j.faultstring) return reject(new Error('Omie: ' + j.faultstring));
+        if (j && j.faultstring) { const e = new Error('Omie: ' + j.faultstring); e.fault = j.faultstring; return reject(e); }
         resolve(j);
       });
     });
@@ -721,6 +722,18 @@ function omieChamar(pathApi, call, param) {
     r.setTimeout(25000, () => r.destroy(new Error('Timeout na API do Omie.')));
     r.write(payload); r.end();
   });
+}
+// Retry com backoff no limite de requisições do Omie ("Too many requests").
+async function omieChamar(pathApi, call, param) {
+  const esperas = [1500, 3000, 6000, 9000];
+  for (let i = 0; ; i++) {
+    try { return await _omieReq(pathApi, call, param); }
+    catch (e) {
+      const limite = e && e.fault && /too many requests/i.test(e.fault);
+      if (limite && i < esperas.length) { await _sleep(esperas[i]); continue; }
+      throw e;
+    }
+  }
 }
 const _omieCache = {};
 function _omieCacheGet(k, ttl) { const e = _omieCache[k]; return (e && Date.now() - e.ts < ttl) ? e.data : null; }
@@ -730,22 +743,18 @@ function _omieDataISO(s) {
   const m = String(s || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
   return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
 }
-// Pager genérico PARALELO. Busca a pág. 1 (p/ saber o total), depois as demais em
-// lotes concorrentes (Omie: 240 req/min/método). pagKey/regKey/listKey/totKey variam.
+// Pager genérico SEQUENCIAL (Omie dispara "Too many requests" com concorrência).
+// Pequena pausa entre páginas; roda em 2º plano, então latência não é problema.
 async function _omiePaginar(pathApi, call, baseParam, keys, maxPag) {
   const { pag, reg, list, tot } = keys;
-  const first = await omieChamar(pathApi, call, [Object.assign({}, baseParam, { [pag]: 1, [reg]: 500 })]);
-  let out = (first[list] || []).slice();
-  const totPag = Math.min(Number(first[tot]) || 1, maxPag);
-  const rest = [];
-  for (let p = 2; p <= totPag; p++) rest.push(p);
-  const LOTE = 8;
-  for (let i = 0; i < rest.length; i += LOTE) {
-    const lote = rest.slice(i, i + LOTE);
-    const res = await Promise.all(lote.map(p =>
-      omieChamar(pathApi, call, [Object.assign({}, baseParam, { [pag]: p, [reg]: 500 })])));
-    res.forEach(r => { out = out.concat(r[list] || []); });
-  }
+  let out = [], pagina = 1, totPag = 1;
+  do {
+    const r = await omieChamar(pathApi, call, [Object.assign({}, baseParam, { [pag]: pagina, [reg]: 500 })]);
+    out = out.concat(r[list] || []);
+    totPag = Math.min(Number(r[tot]) || 1, maxPag);
+    pagina++;
+    if (pagina <= totPag) await _sleep(250);
+  } while (pagina <= totPag);
   return out;
 }
 async function omieProjetosMap() {
